@@ -1,112 +1,279 @@
-﻿import { useState, useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import { useToast } from './hooks/useToast'
-import { useSubjects } from './hooks/useSubjects'
-import { useCourses } from './hooks/useCourses'
-import { useBatches } from './hooks/useBatches'
-import { useStudents } from './hooks/useStudents'
-import { Header } from './components/layout/Header'
-import { StatsGrid } from './components/layout/StatsGrid'
-import { Tabs } from './components/layout/Tabs'
+import { useAuth } from './hooks/useAuth'
+import { api } from './api'
 import { ToastContainer } from './components/common/Toast'
 import { Modal } from './components/common/Modal'
 import { Button } from './components/common/Button'
+import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { TrashIcon } from './components/common/Icons'
-import { SubjectsPage } from './pages/SubjectsPage'
+import { LandingPage } from './pages/LandingPage'
+import { AuthPage } from './pages/AuthPage'
+import { DashboardPage } from './pages/DashboardPage'
+import { StudentsPage } from './pages/StudentsPage'
 import { CoursesPage } from './pages/CoursesPage'
 import { BatchesPage } from './pages/BatchesPage'
-import { StudentsPage } from './pages/StudentsPage'
-import { type TabKey, type DeleteTarget } from './types'
+import { SubjectsPage } from './pages/SubjectsPage'
+import { TrainersPage } from './pages/TrainersPage'
+import { AttendancePage } from './pages/AttendancePage'
+import { FeesPage } from './pages/FeesPage'
+import { EnquiriesPage } from './pages/EnquiriesPage'
+import { TimetablePage } from './pages/TimetablePage'
+import { ExamsPage } from './pages/ExamsPage'
+import { CertificatesPage } from './pages/CertificatesPage'
+import { ReportsPage } from './pages/ReportsPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { type TabKey, type DeleteTarget, type UserRole } from './types'
 
-/* ─────────────────────────── constants ──────────────────────────── */
-const tabs: Array<{ key: TabKey; label: string; icon: string }> = [
-  { key: 'subjects', label: 'Subjects',  icon: '📚' },
-  { key: 'courses',  label: 'Courses',   icon: '🎓' },
-  { key: 'batches',  label: 'Batches',   icon: '🗓️' },
-  { key: 'students', label: 'Students',  icon: '🧑‍💻' },
+const NAV_ITEMS: Array<{ key: TabKey; label: string; roles: UserRole[] }> = [
+  { key: 'dashboard', label: 'Dashboard', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'students', label: 'Students', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'courses', label: 'Courses', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'batches', label: 'Batches', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'subjects', label: 'Subjects', roles: ['super_admin', 'institute_admin', 'staff'] },
+  { key: 'trainers', label: 'Trainers', roles: ['super_admin', 'institute_admin', 'staff'] },
+  { key: 'attendance', label: 'Attendance', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'payments', label: 'Fees & Payments', roles: ['super_admin', 'institute_admin', 'staff', 'student'] },
+  { key: 'enquiries', label: 'Enquiries', roles: ['super_admin', 'institute_admin', 'staff'] },
+  { key: 'schedules', label: 'Timetable', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'exams', label: 'Exams', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
+  { key: 'certificates', label: 'Certificates', roles: ['super_admin', 'institute_admin', 'staff', 'student'] },
+  { key: 'reports', label: 'Reports', roles: ['super_admin', 'institute_admin', 'staff'] },
+  { key: 'settings', label: 'Team & Alerts', roles: ['super_admin', 'institute_admin', 'staff', 'trainer', 'student'] },
 ]
 
+function parseHashRoute(): { view: 'landing' | 'auth' | 'app'; tab: TabKey } {
+  const hash = (typeof window !== 'undefined' ? window.location.hash : '').replace(/^#/, '')
+  if (hash === 'login' || hash === 'signup') return { view: 'auth', tab: 'dashboard' }
+  if (hash.startsWith('dashboard')) {
+    const [, sub] = hash.split('/')
+    const valid = NAV_ITEMS.some((i) => i.key === sub) ? (sub as TabKey) : 'dashboard'
+    return { view: 'app', tab: valid }
+  }
+  return { view: 'landing', tab: 'dashboard' }
+}
+
 function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('subjects')
-  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  const { user, checking, isAuthenticated, login, signUp, logout } = useAuth()
   const { toasts, showToast } = useToast()
 
-  // Load all data for stats
-  const { items: subjects, deleteItem: deleteSubject } = useSubjects(showToast, (message) => showToast(message, 'error'))
-  const { items: courses, deleteItem: deleteCourse } = useCourses(showToast, (message) => showToast(message, 'error'))
-  const { items: batches, deleteItem: deleteBatch } = useBatches(showToast, (message) => showToast(message, 'error'))
-  const { items: students, deleteItem: deleteStudent } = useStudents(showToast, (message) => showToast(message, 'error'))
+  const initial = parseHashRoute()
+  const [view, setView] = useState<'landing' | 'auth' | 'app'>(initial.view)
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login')
+  const [activeTab, setActiveTab] = useState<TabKey>(initial.tab)
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('tms_theme') === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
 
-  /* ── dashboard stats ── */
-  const stats = useMemo(() => [
-    { label: 'Total Subjects', value: subjects.length, color: '#6366f1' },
-    { label: 'Total Courses',  value: courses.length,  color: '#0ea5e9' },
-    { label: 'Total Batches',  value: batches.length,  color: '#10b981' },
-    { label: 'Total Students', value: students.length, color: '#f59e0b' },
-  ], [subjects.length, courses.length, batches.length, students.length])
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    try {
+      localStorage.setItem('tms_theme', theme)
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme])
 
-  /* ── refresh all data ── */
-  const handleRefresh = () => {
-    window.location.reload() // Simple refresh for now
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseHashRoute()
+      setView(next.view)
+      setActiveTab(next.tab)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
+  const navigateTab = (tab: TabKey) => {
+    setActiveTab(tab)
+    setSidebarOpen(false)
+    window.location.hash = `dashboard/${tab}`
+    setView('app')
   }
 
-  /* ── delete confirmation ── */
+  const openAuth = (mode: 'login' | 'signup') => {
+    setAuthMode(mode)
+    window.location.hash = mode
+    setView('auth')
+  }
+
+  const handleLogout = async () => {
+    await logout()
+    window.location.hash = ''
+    setView('landing')
+    setActiveTab('dashboard')
+    showToast('Signed out safely')
+  }
+
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return
-
     try {
       switch (deleteTarget.type) {
         case 'subject':
-          await deleteSubject(deleteTarget.id, deleteTarget.label)
+          await api.subjects.remove(deleteTarget.id)
           break
         case 'course':
-          await deleteCourse(deleteTarget.id, deleteTarget.label)
+          await api.courses.remove(deleteTarget.id)
           break
         case 'batch':
-          await deleteBatch(deleteTarget.id, deleteTarget.label)
+          await api.batches.remove(deleteTarget.id)
           break
         case 'student':
-          await deleteStudent(deleteTarget.id, deleteTarget.label)
+          await api.students.remove(deleteTarget.id)
+          break
+        case 'trainer':
+          await api.trainers.remove(deleteTarget.id)
           break
       }
-      showToast(`${deleteTarget.type.charAt(0).toUpperCase() + deleteTarget.type.slice(1)} deleted successfully`)
-    } catch (error) {
-      showToast('Failed to delete item', 'error')
+      showToast(`Deleted "${deleteTarget.label}"`)
+      window.location.reload()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete item', 'error')
     } finally {
       setDeleteTarget(null)
     }
   }
 
-  /* ── render active page ── */
+  if (checking) {
+    return <div className="empty-state loading-state">Loading workspace…</div>
+  }
+
+  if (view === 'auth' || (view === 'app' && !isAuthenticated)) {
+    return (
+      <>
+        <AuthPage
+          initialMode={authMode}
+          onBack={() => {
+            window.location.hash = ''
+            setView('landing')
+          }}
+          onLogin={login}
+          onSignUp={signUp}
+          onSuccess={() => navigateTab('dashboard')}
+        />
+        <ToastContainer toasts={toasts} />
+      </>
+    )
+  }
+
+  if (view === 'landing' || !user) {
+    return (
+      <>
+        <LandingPage onOpenAuth={openAuth} />
+        <ToastContainer toasts={toasts} />
+      </>
+    )
+  }
+
+  const visibleNav = NAV_ITEMS.filter(
+    (item) => user.role === 'super_admin' || item.roles.includes(user.role)
+  )
+  const currentLabel = NAV_ITEMS.find((i) => i.key === activeTab)?.label || 'Dashboard'
+
   const renderActivePage = () => {
     switch (activeTab) {
-      case 'subjects':
-        return <SubjectsPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
+      case 'dashboard':
+        return <DashboardPage onNavigate={navigateTab} showToast={showToast} />
+      case 'students':
+        return <StudentsPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
       case 'courses':
         return <CoursesPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
       case 'batches':
         return <BatchesPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
-      case 'students':
-        return <StudentsPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
-      default:
+      case 'subjects':
         return <SubjectsPage showToast={showToast} setDeleteTarget={setDeleteTarget} />
+      case 'trainers':
+        return <TrainersPage showToast={showToast} />
+      case 'attendance':
+        return <AttendancePage showToast={showToast} />
+      case 'payments':
+        return <FeesPage showToast={showToast} />
+      case 'enquiries':
+        return <EnquiriesPage showToast={showToast} />
+      case 'schedules':
+        return <TimetablePage showToast={showToast} />
+      case 'exams':
+        return <ExamsPage showToast={showToast} />
+      case 'certificates':
+        return <CertificatesPage showToast={showToast} />
+      case 'reports':
+        return <ReportsPage showToast={showToast} />
+      case 'settings':
+        return <SettingsPage user={user} showToast={showToast} />
+      default:
+        return <DashboardPage onNavigate={navigateTab} showToast={showToast} />
     }
   }
 
   return (
-    <div className="app">
-      <Header onRefresh={handleRefresh} loading={false} />
-      <main className="main-content">
-        <StatsGrid stats={stats} />
-        <Tabs
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-        />
-        {renderActivePage()}
-      </main>
+    <div className="saas-shell">
+      <aside className={`saas-sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="sidebar-brand">
+          <span className="brand-square" />
+          <div>
+            <strong>{user.organizationName}</strong>
+            <small>{user.role.replace('_', ' ')}</small>
+          </div>
+        </div>
+        <nav className="sidebar-nav" aria-label="Main modules">
+          {visibleNav.map((item) => (
+            <button
+              type="button"
+              key={item.key}
+              className={`sidebar-link ${activeTab === item.key ? 'active' : ''}`}
+              onClick={() => navigateTab(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </aside>
 
-      {/* Delete confirmation modal */}
+      <div className="saas-main">
+        <header className="saas-topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Toggle sidebar"
+            >
+              ☰
+            </button>
+            <div className="breadcrumb">
+              <span>{user.organizationName}</span>
+              <span>/</span>
+              <strong>{currentLabel}</strong>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="theme-toggle"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+            >
+              {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+            </button>
+            <span className="user-chip">{user.name}</span>
+            <Button variant="ghost" onClick={() => void handleLogout()}>
+              Sign Out
+            </Button>
+          </div>
+        </header>
+
+        <main className="saas-content">
+          <ErrorBoundary key={activeTab}>{renderActivePage()}</ErrorBoundary>
+        </main>
+      </div>
+
       <Modal
         isOpen={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
@@ -114,19 +281,12 @@ function App() {
       >
         <p className="mb-4">
           Are you sure you want to delete <strong>{deleteTarget?.label}</strong>?
-          This action cannot be undone.
         </p>
         <div className="flex gap-3 justify-end">
-          <Button
-            variant="ghost"
-            onClick={() => setDeleteTarget(null)}
-          >
+          <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
             Cancel
           </Button>
-          <Button
-            variant="danger"
-            onClick={handleDeleteConfirm}
-          >
+          <Button variant="danger" onClick={() => void handleDeleteConfirm()}>
             <TrashIcon />
             Delete
           </Button>

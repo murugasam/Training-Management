@@ -55,10 +55,12 @@ export function BatchesPage({ showToast, setDeleteTarget }: BatchesPageProps) {
 
   const formatDate = (val: string) => {
     if (!val) return 'Not set'
+    const d = new Date(val)
+    if (Number.isNaN(d.getTime())) return 'Not set'
     return new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',
       timeStyle: 'short',
-    }).format(new Date(val))
+    }).format(d)
   }
 
   return (

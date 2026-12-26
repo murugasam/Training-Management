@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface UseDataOptions<T, TInput> {
   fetchAll: () => Promise<T[]>
@@ -19,6 +19,12 @@ export function useData<T, TInput>({
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState('')
 
+  // Keep latest callbacks in refs so inline arrows never cause infinite re-fetch loops
+  const onSuccessRef = useRef(onSuccess)
+  const onErrorRef = useRef(onError)
+  onSuccessRef.current = onSuccess
+  onErrorRef.current = onError
+
   const loadData = useCallback(async () => {
     setLoading(true)
     try {
@@ -26,39 +32,39 @@ export function useData<T, TInput>({
       setItems(data)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load data'
-      onError?.(message)
+      onErrorRef.current?.(message)
     } finally {
       setLoading(false)
     }
-  }, [fetchAll, onError])
+  }, [fetchAll])
 
   const createItem = useCallback(async (data: TInput) => {
     setSaving('create')
     try {
       await create(data)
-      onSuccess?.('Item created successfully')
+      onSuccessRef.current?.('Item created successfully')
       await loadData()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to create item'
-      onError?.(message)
+      onErrorRef.current?.(message)
     } finally {
       setSaving('')
     }
-  }, [create, onSuccess, onError, loadData])
+  }, [create, loadData])
 
   const deleteItem = useCallback(async (id: string, label: string) => {
     setSaving(`del-${id}`)
     try {
       await remove(id)
-      onSuccess?.(`"${label}" deleted successfully`)
+      onSuccessRef.current?.(`"${label}" deleted successfully`)
       await loadData()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to delete item'
-      onError?.(message)
+      onErrorRef.current?.(message)
     } finally {
       setSaving('')
     }
-  }, [remove, onSuccess, onError, loadData])
+  }, [remove, loadData])
 
   useEffect(() => {
     void loadData()

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Course Manager — Private Multi-User Workspace</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- Landing View (No records, no counts, no dashboard data) -->
+    <div id="landingView">
+      <header class="cm-nav">
+        <div class="cm-container cm-nav-inner">
+          <div class="cm-brand">
+            <span class="cm-brand-dot"></span>
+            Course Manager
+          </div>
+          <div class="cm-nav-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="navLoginBtn">Log in</button>
+            <button type="button" class="btn btn-primary btn-sm" id="navSignupBtn">Sign up</button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <section class="cm-hero">
+          <div class="cm-container">
+            <p class="cm-kicker">Course Manager</p>
+            <h1>Your own private workspace for managing courses.</h1>
+            <p class="cm-lead">
+              Every user gets an isolated account enforced on the server. Keep courses private by default, share specific records with Viewer or Admin roles, and keep working offline.
+            </p>
+            <div class="cm-hero-actions">
+              <button type="button" class="btn btn-secondary btn-lg" id="heroSignupBtn">Sign up</button>
+              <button type="button" class="btn btn-ghost-light btn-lg" id="heroLoginBtn">Log in</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="cm-section">
+          <div class="cm-container">
+            <h2>How it works</h2>
+            <div class="cm-steps">
+              <article class="cm-card">
+                <span class="step-num">01</span>
+                <h3>Create your account</h3>
+                <p>Sign up with your email and password. Your session is isolated on the server.</p>
+              </article>
+              <article class="cm-card">
+                <span class="step-num">02</span>
+                <h3>Add your courses</h3>
+                <p>Save course name, code, credits, and description privately in your own space.</p>
+              </article>
+              <article class="cm-card">
+                <span class="step-num">03</span>
+                <h3>Share when needed</h3>
+                <p>Invite another user by email as a <strong>Viewer</strong> or <strong>Admin</strong>, or revoke access anytime.</p>
+              </article>
+              <article class="cm-card">
+                <span class="step-num">04</span>
+                <h3>Use anywhere</h3>
+                <p>Run in the browser, install on Windows (.exe), or install on Android (.apk) with offline caching.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section class="cm-section cm-section-alt">
+          <div class="cm-container">
+            <h2>Built for privacy and control</h2>
+            <div class="cm-benefits">
+              <article class="cm-benefit">
+                <h3>Private data</h3>
+                <p>Every read and write verifies your identity on the server. Other users receive "not found" for unshared records.</p>
+              </article>
+              <article class="cm-benefit">
+                <h3>Safe sharing</h3>
+                <p>Owners keep full control. Viewers can only read, Admins can edit, and neither can remove the owner or delete the course.</p>
+              </article>
+              <article class="cm-benefit">
+                <h3>Works offline</h3>
+                <p>Recent records are cached on your device so you can keep viewing your courses without an active internet connection.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Auth View -->
+    <div id="authView" class="cm-auth-wrap" hidden>
+      <div class="cm-auth-card">
+        <button type="button" class="link-btn" id="authBackBtn">← Back to home</button>
+        <div class="auth-tabs">
+          <button type="button" id="tabLogin" class="active">Log in</button>
+          <button type="button" id="tabSignup">Sign up</button>
+        </div>
+        <h2 id="authTitle">Log in to Course Manager</h2>
+        <div id="authError" class="alert-error" hidden></div>
+        <form id="authForm" class="stack-form">
+          <label id="nameField" hidden>
+            Full name
+            <input type="text" id="authName" placeholder="Your name" />
+          </label>
+          <label>
+            Email
+            <input type="email" id="authEmail" placeholder="you@example.com" required />
+          </label>
+          <label>
+            Password
+            <input type="password" id="authPassword" placeholder="Minimum 6 characters" required />
+          </label>
+          <button type="submit" class="btn btn-primary" id="authSubmitBtn">Log in</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Workspace View -->
+    <div id="appView" hidden>
+      <header class="cm-nav">
+        <div class="cm-container cm-nav-inner">
+          <div class="cm-brand">
+            <span class="cm-brand-dot"></span>
+            Course Manager
+          </div>
+          <div class="cm-nav-actions">
+            <span id="userLabel" class="user-pill"></span>
+            <button type="button" class="btn btn-outline btn-sm" id="logoutBtn">Log out</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="cm-container cm-workspace">
+        <div id="appNotice" class="alert-info" hidden></div>
+        <div id="appError" class="alert-error" hidden></div>
+
+        <section class="panel">
+          <h2 id="courseFormTitle">Add a course</h2>
+          <form id="courseForm" class="course-form-grid">
+            <input type="hidden" id="editCourseId" />
+            <input type="text" id="courseName" placeholder="Course name *" required />
+            <input type="text" id="courseCode" placeholder="Code (e.g. CS101)" />
+            <input type="number" id="courseCredits" placeholder="Credits" min="0" />
+            <input type="text" id="courseDesc" placeholder="Short description" />
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="saveCourseBtn">Save course</button>
+              <button type="button" class="btn btn-outline" id="cancelEditBtn" hidden>Cancel</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <h2>My data</h2>
+          <div id="myDataList" class="course-list"></div>
+        </section>
+
+        <section class="panel">
+          <h2>Shared with me</h2>
+          <div id="sharedList" class="course-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

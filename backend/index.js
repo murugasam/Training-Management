@@ -1,20 +1,75 @@
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const express = require('express');
 const cors = require('cors');
-const app = express();
 
-mongoose.connect('mongodb+srv://murugasam2004_db_user:1234@cluster0.mp1ztyp.mongodb.net/?appName=Cluster0')
-    .then(() => console.log('Connected to MongoDB'))
-    .catch(err => console.error('Could not connect to MongoDB', err));
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+        const match = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)?\s*$/);
+        if (!match || process.env[match[1]] !== undefined) continue;
 
-app.use(cors());
-app.use(express.json());
-app.use('/api/subjects', require('./routes/subjects'));
-app.use('/api/courses', require('./routes/courses'));
-app.use('/api/batches', require('./routes/batches'));
-app.use('/api/students', require('./routes/students'));
+        let value = (match[2] || '').trim();
+        if ((value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.slice(1, -1);
+        }
+        process.env[match[1]] = value;
+    }
+}
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+function createApp() {
+    const app = express();
+    app.use(cors({ origin: true, credentials: true }));
+    app.use(express.json());
+
+    app.get('/api/health', (req, res) => {
+        const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+        const dbState = states[mongoose.connection.readyState] || 'unknown';
+        res.json({
+            status: dbState === 'connected' ? 'ok' : 'degraded',
+            database: dbState,
+            timestamp: new Date().toISOString(),
+        });
+    });
+
+    app.use('/api/auth', require('./routes/auth'));
+    app.use('/api/dashboard', require('./routes/dashboard'));
+    app.use('/api/subjects', require('./routes/subjects'));
+    app.use('/api/courses', require('./routes/courses'));
+    app.use('/api/batches', require('./routes/batches'));
+    app.use('/api/students', require('./routes/students'));
+    app.use('/api/trainers', require('./routes/trainers'));
+    app.use('/api/attendance', require('./routes/attendance'));
+    app.use('/api/payments', require('./routes/payments'));
+    app.use('/api/enquiries', require('./routes/enquiries'));
+    app.use('/api/schedules', require('./routes/schedules'));
+    app.use('/api/exams', require('./routes/exams'));
+    app.use('/api/certificates', require('./routes/certificates'));
+    app.use('/api/notifications', require('./routes/notifications'));
+    app.use('/api/reports', require('./routes/reports'));
+    app.use('/api/organizations', require('./routes/organizations'));
+
+    return app;
+}
+
+if (require.main === module) {
+    const mongoUri = process.env.MONGODB_URI;
+    if (!mongoUri) {
+        console.error('MONGODB_URI is required. Copy .env.example to .env and configure it.');
+        process.exit(1);
+    }
+
+    mongoose.connect(mongoUri)
+        .then(() => console.log('Connected to MongoDB'))
+        .catch(err => console.error('Could not connect to MongoDB', err));
+
+    const app = createApp();
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+    });
+}
+
+module.exports = { createApp };

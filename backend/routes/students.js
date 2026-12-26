@@ -3,28 +3,96 @@ const router = express.Router();
 const { Student } = require('../models/students');
 const { Course } = require('../models/course');
 const { Batch } = require('../models/batch');
+const { Attendance } = require('../models/attendance');
+const { Payment } = require('../models/payment');
+const { Notification } = require('../models/notification');
+const { requireAuth, requireRole, writeAudit } = require('../middleware/auth');
 
-// GET all students
+router.use(requireAuth);
+
+// GET all students (supports ?search=&status=&course=&batch=&page=&limit=)
 router.get('/', async (req, res) => {
     try {
-        const students = await Student.find()
+        const orgId = req.auth.organizationId;
+        const filter = { organization: orgId };
+
+        if (req.auth.role === 'student') {
+            filter.$or = [{ user: req.auth.userId }, { email: req.auth.email }];
+        }
+        if (req.query.status) filter.status = req.query.status;
+        if (req.query.course) filter.course = req.query.course;
+        if (req.query.batch) filter.batch = req.query.batch;
+        if (req.query.search) {
+            const regex = new RegExp(String(req.query.search).trim(), 'i');
+            filter.$or = [{ name: regex }, { email: regex }, { studentId: regex }, { phone: regex }];
+        }
+
+        const students = await Student.find(filter)
             .populate('course')
             .populate('batch')
-            .sort({ name: 1 });
+            .sort({ createdAt: -1 });
         res.json(students);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 });
 
-// GET student by ID
+// GET student CSV export (tenant-isolated)
+router.get('/export/csv', requireRole('institute_admin', 'staff'), async (req, res) => {
+    try {
+        const students = await Student.find({ organization: req.auth.organizationId })
+            .populate('course', 'name')
+            .populate('batch', 'name')
+            .sort({ name: 1 });
+
+        const header = 'Student ID,Name,Email,Phone,Course,Batch,Status\n';
+        const rows = students
+            .map((s) =>
+                [
+                    s.studentId || '',
+                    s.name,
+                    s.email || '',
+                    s.phone || '',
+                    s.course ? s.course.name : '',
+                    s.batch ? s.batch.name : '',
+                    s.status || 'Active',
+                ]
+                    .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+                    .join(',')
+            )
+            .join('\n');
+
+        res.setHeader('Content-Type', 'text/csv');
+        res.setHeader('Content-Disposition', 'attachment; filename="students.csv"');
+        res.send(header + rows);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// GET student profile + attendance + payment history
 router.get('/:id', async (req, res) => {
     try {
-        const student = await Student.findById(req.params.id)
+        const orgId = req.auth.organizationId;
+        const student = await Student.findOne({ _id: req.params.id, organization: orgId })
             .populate('course')
             .populate('batch');
         if (!student) return res.status(404).json({ message: 'Student not found.' });
-        res.json(student);
+
+        if (
+            req.auth.role === 'student' &&
+            String(student.user || '') !== req.auth.userId &&
+            student.email !== req.auth.email
+        ) {
+            return res.status(404).json({ message: 'Student not found.' });
+        }
+
+        const [attendance, payments] = await Promise.all([
+            Attendance.find({ organization: orgId, student: student._id }).sort({ dateKey: -1 }).limit(30),
+            Payment.find({ organization: orgId, student: student._id }).sort({ createdAt: -1 }),
+        ]);
+
+        res.json({ student, attendance, payments });
     } catch (err) {
         if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid ID.' });
         res.status(500).json({ message: err.message });
@@ -32,8 +100,9 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create student
-router.post('/', async (req, res) => {
+router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
+        const orgId = req.auth.organizationId;
         const name = (req.body.name || '').trim();
         const courseId = req.body.course;
         const batchId = req.body.batch;
@@ -42,121 +111,99 @@ router.post('/', async (req, res) => {
         if (!courseId) return res.status(400).json({ message: 'Course is required.' });
         if (!batchId) return res.status(400).json({ message: 'Batch is required.' });
 
-        // Validate course exists
-        const course = await Course.findById(courseId);
+        const course = await Course.findOne({ _id: courseId, organization: orgId });
         if (!course) return res.status(400).json({ message: 'Selected course does not exist.' });
 
-        // Validate batch exists and belongs to the selected course
-        const batch = await Batch.findById(batchId);
+        const batch = await Batch.findOne({ _id: batchId, organization: orgId });
         if (!batch) return res.status(400).json({ message: 'Selected batch does not exist.' });
         if (batch.course.toString() !== courseId.toString()) {
             return res.status(400).json({ message: 'Selected batch does not belong to the selected course.' });
         }
 
-        // Duplicate student: same name in same batch
+        const enrolledCount = await Student.countDocuments({ organization: orgId, batch: batchId });
+        if (enrolledCount >= (batch.maxCapacity || 30)) {
+            return res.status(409).json({ message: `Batch "${batch.name}" is at full capacity.` });
+        }
+
         const duplicate = await Student.findOne({
+            organization: orgId,
             name,
-            batch: batchId
+            batch: batchId,
         }).collation({ locale: 'en', strength: 2 });
         if (duplicate) {
             return res.status(409).json({ message: `Student "${name}" is already enrolled in this batch.` });
         }
 
-        // Time-conflict check: student must not be in overlapping batches
-        const existingStudentBatches = await Student.find({ name }).collation({ locale: 'en', strength: 2 }).populate('batch');
-        for (const s of existingStudentBatches) {
-            const existingBatch = s.batch;
-            if (!existingBatch) continue; // safety check
-            const overlapStart = existingBatch.starttime < batch.endtime;
-            const overlapEnd = existingBatch.endtime > batch.starttime;
-            if (overlapStart && overlapEnd) {
-                return res.status(409).json({
-                    message: `Time conflict: student "${name}" is already enrolled in batch "${existingBatch.name}" which overlaps with the selected batch.`
-                });
-            }
-        }
+        const saved = await Student.create({
+            organization: orgId,
+            studentId: String(req.body.studentId || `STU-${Date.now().toString(36).toUpperCase()}`),
+            name,
+            email: String(req.body.email || '').trim().toLowerCase(),
+            phone: String(req.body.phone || '').trim(),
+            course: courseId,
+            batch: batchId,
+            status: req.body.status || 'Active',
+            notes: String(req.body.notes || '').trim(),
+        });
 
-        const student = new Student({ name, course: courseId, batch: batchId });
-        const saved = await student.save();
+        await Notification.create({
+            organization: orgId,
+            title: 'New Student Registered',
+            message: `${saved.name} enrolled in ${course.name} (${batch.name}).`,
+            category: 'Registration',
+        });
+
         const populated = await saved.populate(['course', 'batch']);
+        await writeAudit(req, 'CREATE', 'Student', saved._id, saved.name);
         res.status(201).json(populated);
     } catch (err) {
-        if (err.code === 11000) return res.status(409).json({ message: `Student is already enrolled in this batch.` });
+        if (err.code === 11000) return res.status(409).json({ message: 'Student is already enrolled in this batch.' });
         if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid ID format.' });
         res.status(400).json({ message: err.message });
     }
 });
 
 // PUT update student
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
-        const name = (req.body.name || '').trim();
-        const courseId = req.body.course;
-        const batchId = req.body.batch;
-
-        if (!name) return res.status(400).json({ message: 'Student name is required.' });
-        if (!courseId) return res.status(400).json({ message: 'Course is required.' });
-        if (!batchId) return res.status(400).json({ message: 'Batch is required.' });
-
-        const course = await Course.findById(courseId);
-        if (!course) return res.status(400).json({ message: 'Selected course does not exist.' });
-
-        const batch = await Batch.findById(batchId);
-        if (!batch) return res.status(400).json({ message: 'Selected batch does not exist.' });
-        if (batch.course.toString() !== courseId.toString()) {
-            return res.status(400).json({ message: 'Selected batch does not belong to the selected course.' });
-        }
-
-        const duplicate = await Student.findOne({
-            name,
-            batch: batchId,
-            _id: { $ne: req.params.id }
-        }).collation({ locale: 'en', strength: 2 });
-        if (duplicate) {
-            return res.status(409).json({ message: `Student "${name}" is already enrolled in this batch.` });
-        }
-
-        const student = await Student.findById(req.params.id);
+        const orgId = req.auth.organizationId;
+        const student = await Student.findOne({ _id: req.params.id, organization: orgId });
         if (!student) return res.status(404).json({ message: 'Student not found.' });
-        
-        // Time conflict check for update
-        if (student.batch.toString() !== batchId.toString()) {
-            const existingStudentBatches = await Student.find({
-                name,
-                _id: { $ne: req.params.id }
-            }).collation({ locale: 'en', strength: 2 }).populate('batch');
 
-            for (const s of existingStudentBatches) {
-                const existingBatch = s.batch;
-                if (!existingBatch) continue;
-                const overlapStart = existingBatch.starttime < batch.endtime;
-                const overlapEnd = existingBatch.endtime > batch.starttime;
-                if (overlapStart && overlapEnd) {
-                    return res.status(409).json({
-                        message: `Time conflict: student "${name}" is already enrolled in batch "${existingBatch.name}" which overlaps with the selected batch.`
-                    });
-                }
+        if (req.body.name !== undefined) student.name = String(req.body.name).trim();
+        if (req.body.email !== undefined) student.email = String(req.body.email).trim().toLowerCase();
+        if (req.body.phone !== undefined) student.phone = String(req.body.phone).trim();
+        if (req.body.status !== undefined) student.status = req.body.status;
+        if (req.body.notes !== undefined) student.notes = String(req.body.notes).trim();
+
+        if (req.body.course && req.body.batch) {
+            const course = await Course.findOne({ _id: req.body.course, organization: orgId });
+            const batch = await Batch.findOne({ _id: req.body.batch, organization: orgId });
+            if (!course || !batch || batch.course.toString() !== course._id.toString()) {
+                return res.status(400).json({ message: 'Invalid course/batch assignment.' });
             }
+            student.course = req.body.course;
+            student.batch = req.body.batch;
         }
 
-        student.name = name;
-        student.course = courseId;
-        student.batch = batchId;
         const updated = await student.save();
         const populated = await updated.populate(['course', 'batch']);
         res.json(populated);
     } catch (err) {
-        if (err.code === 11000) return res.status(409).json({ message: `Student is already enrolled in this batch.` });
         if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid ID format.' });
         res.status(400).json({ message: err.message });
     }
 });
 
 // DELETE student
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
-        const student = await Student.findByIdAndDelete(req.params.id);
+        const student = await Student.findOneAndDelete({
+            _id: req.params.id,
+            organization: req.auth.organizationId,
+        });
         if (!student) return res.status(404).json({ message: 'Student not found.' });
+        await writeAudit(req, 'DELETE', 'Student', student._id, student.name);
         res.json({ message: 'Student deleted successfully.' });
     } catch (err) {
         if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid ID.' });

@@ -1,83 +1,251 @@
-﻿import type {
+import type {
+  AuthUser,
   Subject,
   Course,
   Batch,
   Student,
+  Trainer,
+  AttendanceRecord,
+  PaymentRecord,
+  Enquiry,
+  ScheduleItem,
+  Exam,
+  Certificate,
+  NotificationItem,
+  DashboardSummary,
   CourseInput,
   BatchInput,
   StudentInput,
 } from '../types'
 
-const API_BASE_URL = 'https://training-management-zqs0.onrender.com'
+const API_BASE_URL = (
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_BASE_URL || '/api'
+).replace(/\/$/, '')
 
-async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
+const TOKEN_KEY = 'tms_auth_token'
+const CACHE_PREFIX = 'tms_tenant_cache_'
+const QUEUE_KEY = 'tms_tenant_queue_'
+
+function getToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearClientCaches(): void {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY)
+    const keysToRemove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && (k.startsWith(CACHE_PREFIX) || k.startsWith(QUEUE_KEY))) {
+        keysToRemove.push(k)
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k))
+    window.dispatchEvent(new Event('tms-queue-updated'))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`
-  const config: RequestInit = {
+  const token = getToken()
+
+  const response = await fetch(url, {
+    credentials: 'include',
+    ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
-    ...options,
+  })
+
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}))
+    const message =
+      (errBody as { message?: string; error?: string }).message ||
+      (errBody as { error?: string }).error ||
+      `Request failed (${response.status})`
+    throw new Error(message)
   }
 
-  try {
-    const response = await fetch(url, config)
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-    return await response.json()
-  } catch (error) {
-    console.error('API request failed:', error)
-    throw error
-  }
-}
-
-async function get<T>(endpoint: string): Promise<T> {
-  return request<T>(endpoint)
-}
-
-async function remove(endpoint: string): Promise<void> {
-  await request(endpoint, { method: 'DELETE' })
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
 }
 
 export const api = {
+  getPendingCount: () => 0,
+  syncPending: async () => 0,
+
+  auth: {
+    signup: (payload: {
+      name: string
+      email: string
+      password: string
+      organizationName?: string
+    }) =>
+      request<{ token: string; user: AuthUser }>('/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    login: (payload: { email: string; password: string }) =>
+      request<{ token: string; user: AuthUser }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' }),
+    me: () => request<{ user: AuthUser }>('/auth/me'),
+    users: () => request<Array<{ _id: string; name: string; email: string; role: string; status: string }>>('/auth/users'),
+    createUser: (payload: { name: string; email: string; password: string; role: string }) =>
+      request('/auth/users', { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  dashboard: {
+    summary: () => request<DashboardSummary>('/dashboard/summary'),
+  },
+
   subjects: {
-    list: () => get<Subject[]>('/subjects'),
-    create: (payload: { name: string }) =>
-      request<Subject>('/subjects', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    remove: (id: string) => remove(`/subjects/${id}`),
+    list: () => request<Subject[]>('/subjects'),
+    create: (payload: { name: string; code?: string; description?: string }) =>
+      request<Subject>('/subjects', { method: 'POST', body: JSON.stringify(payload) }),
+    remove: (id: string) => request<void>(`/subjects/${id}`, { method: 'DELETE' }),
   },
+
   courses: {
-    list: () => get<Course[]>('/courses'),
+    list: () => request<Course[]>('/courses'),
     create: (payload: CourseInput) =>
-      request<Course>('/courses', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    remove: (id: string) => remove(`/courses/${id}`),
+      request<Course>('/courses', { method: 'POST', body: JSON.stringify(payload) }),
+    remove: (id: string) => request<void>(`/courses/${id}`, { method: 'DELETE' }),
   },
+
   batches: {
-    list: () => get<Batch[]>('/batches'),
+    list: () => request<Batch[]>('/batches'),
     create: (payload: BatchInput) =>
-      request<Batch>('/batches', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    remove: (id: string) => remove(`/batches/${id}`),
+      request<Batch>('/batches', { method: 'POST', body: JSON.stringify(payload) }),
+    remove: (id: string) => request<void>(`/batches/${id}`, { method: 'DELETE' }),
   },
+
   students: {
-    list: () => get<Student[]>('/students'),
+    list: (query = '') => request<Student[]>(`/students${query}`),
+    detail: (id: string) =>
+      request<{ student: Student; attendance: AttendanceRecord[]; payments: PaymentRecord[] }>(
+        `/students/${id}`
+      ),
     create: (payload: StudentInput) =>
-      request<Student>('/students', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    remove: (id: string) => remove(`/students/${id}`),
+      request<Student>('/students', { method: 'POST', body: JSON.stringify(payload) }),
+    update: (id: string, payload: Partial<StudentInput>) =>
+      request<Student>(`/students/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+    remove: (id: string) => request<void>(`/students/${id}`, { method: 'DELETE' }),
+    exportCsvUrl: () => `${API_BASE_URL}/students/export/csv`,
+  },
+
+  trainers: {
+    list: () => request<Trainer[]>('/trainers'),
+    create: (payload: { name: string; email?: string; phone?: string; skills?: string; availability?: string }) =>
+      request<Trainer>('/trainers', { method: 'POST', body: JSON.stringify(payload) }),
+    remove: (id: string) => request<void>(`/trainers/${id}`, { method: 'DELETE' }),
+  },
+
+  attendance: {
+    list: (query = '') => request<AttendanceRecord[]>(`/attendance${query}`),
+    mark: (payload: { batch: string; student: string; dateKey: string; status: string; remarks?: string }) =>
+      request<AttendanceRecord>('/attendance', { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  payments: {
+    list: () => request<PaymentRecord[]>('/payments'),
+    create: (payload: {
+      student: string
+      course: string
+      totalFee: number
+      discount?: number
+      amountPaid: number
+      paymentMethod: string
+      notes?: string
+    }) => request<PaymentRecord>('/payments', { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  enquiries: {
+    list: () => request<Enquiry[]>('/enquiries'),
+    create: (payload: { name: string; email?: string; phone: string; interestedCourse?: string; source?: string; notes?: string }) =>
+      request<Enquiry>('/enquiries', { method: 'POST', body: JSON.stringify(payload) }),
+    updateStatus: (id: string, status: string) =>
+      request<Enquiry>(`/enquiries/${id}`, { method: 'PUT', body: JSON.stringify({ status }) }),
+    convert: (id: string, payload: { course: string; batch: string }) =>
+      request(`/enquiries/${id}/convert`, { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  schedules: {
+    list: () => request<ScheduleItem[]>('/schedules'),
+    create: (payload: {
+      title: string
+      course: string
+      batch: string
+      trainer?: string
+      dateKey: string
+      startTime: string
+      endTime: string
+      room?: string
+    }) => request<ScheduleItem>('/schedules', { method: 'POST', body: JSON.stringify(payload) }),
+    updateStatus: (id: string, status: string) =>
+      request<ScheduleItem>(`/schedules/${id}`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  },
+
+  exams: {
+    list: () => request<Exam[]>('/exams'),
+    create: (payload: { title: string; course: string; batch: string; examDate: string; maxMarks: number }) =>
+      request<Exam>('/exams', { method: 'POST', body: JSON.stringify(payload) }),
+    recordResult: (id: string, payload: { student: string; marks: number; remarks?: string }) =>
+      request<Exam>(`/exams/${id}/results`, { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  certificates: {
+    list: () => request<Certificate[]>('/certificates'),
+    issue: (payload: { student: string; course: string; completionDate?: string }) =>
+      request<Certificate>('/certificates', { method: 'POST', body: JSON.stringify(payload) }),
+    verify: (certificateNo: string) =>
+      request<{ valid: boolean; studentName?: string; courseName?: string; instituteName?: string; completionDate?: string }>(
+        `/certificates/verify/${encodeURIComponent(certificateNo)}`
+      ),
+  },
+
+  notifications: {
+    list: () => request<NotificationItem[]>('/notifications'),
+    markRead: (id: string) => request(`/notifications/${id}/read`, { method: 'PUT' }),
+    create: (payload: { title: string; message: string; category?: string }) =>
+      request<NotificationItem>('/notifications', { method: 'POST', body: JSON.stringify(payload) }),
+  },
+
+  reports: {
+    overview: (from?: string, to?: string) => {
+      const params = new URLSearchParams()
+      if (from) params.set('from', from)
+      if (to) params.set('to', to)
+      const q = params.toString()
+      return request<{
+        studentRegistrations: number
+        enrollmentsByCourse: Array<{ course: string; students: number }>
+        attendanceRate: number
+        totalAttendanceRecords: number
+        totalCollected: number
+        totalOutstanding: number
+        activeTrainers: number
+      }>(`/reports/overview${q ? `?${q}` : ''}`)
+    },
   },
 }
