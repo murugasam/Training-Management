@@ -27,7 +27,7 @@ The repository uses hash routes. [frontend/vercel.json](frontend/vercel.json) al
 Required environment variables:
 
 - `MONGODB_URI`: MongoDB Atlas connection string for the existing database.
-- `SESSION_SECRET`: a unique, long random secret.
+- `SESSION_SECRET` (optional): a unique, long random secret. If omitted, the server generates one at startup, so users must sign in again after a server restart or redeploy.
 - `FRONTEND_URL`: the exact deployed Vercel origin, for example `https://your-app.vercel.app`. Multiple origins can be comma-separated.
 - `NODE_ENV=production`
 - `PORT`: normally leave unset because Render supplies this automatically; the app falls back to `5000` for local use.

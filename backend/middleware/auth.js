@@ -2,11 +2,9 @@ const crypto = require('crypto');
 const { User } = require('../models/user');
 const { AuditLog } = require('../models/auditLog');
 
-const SESSION_SECRET =
-    process.env.SESSION_SECRET ||
-    (process.env.NODE_ENV === 'production'
-        ? (() => { throw new Error('SESSION_SECRET is required in production'); })()
-        : crypto.createHash('sha256').update(process.env.MONGODB_URI || 'tms-dev-secret-change-in-prod').digest('hex'));
+// A generated fallback keeps SESSION_SECRET optional. Tokens signed before a
+// process restart will stop validating when this fallback is in use.
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(64).toString('hex');
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
