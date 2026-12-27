@@ -8,8 +8,8 @@ router.use(requireAuth);
 router.get('/', async (req, res) => {
     try {
         const list = await Notification.find({
+            ownerUserId: req.user.id,
             organization: req.auth.organizationId,
-            $or: [{ targetUser: null }, { targetUser: req.auth.userId }],
         })
             .sort({ createdAt: -1 })
             .limit(30);
@@ -27,6 +27,7 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
 
         const created = await Notification.create({
             organization: req.auth.organizationId,
+            ownerUserId: req.user.id,
             title,
             message,
             category: req.body.category || 'Announcement',
@@ -40,7 +41,11 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
 router.put('/:id/read', async (req, res) => {
     try {
         const updated = await Notification.findOneAndUpdate(
-            { _id: req.params.id, organization: req.auth.organizationId },
+            {
+                _id: req.params.id,
+                ownerUserId: req.user.id,
+                organization: req.auth.organizationId,
+            },
             { read: true },
             { new: true }
         );

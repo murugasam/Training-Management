@@ -32,16 +32,10 @@ router.use(requireAuth);
 
 router.get('/', async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const filter = { organization: orgId };
-        if (req.auth.role === 'student') {
-            const own = await Student.find({
-                organization: orgId,
-                $or: [{ user: req.auth.userId }, { email: req.auth.email }],
-            }).select('_id');
-            filter.student = { $in: own.map((s) => s._id) };
-        }
-        const certs = await Certificate.find(filter)
+        const certs = await Certificate.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        })
             .populate('student', 'name studentId')
             .populate('course', 'name')
             .sort({ createdAt: -1 });
@@ -54,10 +48,11 @@ router.get('/', async (req, res) => {
 router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const { student, course, completionDate } = req.body;
         const [studentDoc, courseDoc] = await Promise.all([
-            Student.findOne({ _id: student, organization: orgId }),
-            Course.findOne({ _id: course, organization: orgId }),
+            Student.findOne({ _id: student, ownerUserId: userId }),
+            Course.findOne({ _id: course, ownerUserId: userId }),
         ]);
         if (!studentDoc || !courseDoc) {
             return res.status(404).json({ message: 'Student or course not found.' });
@@ -66,15 +61,17 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
         const certificateNo = `CERT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
         const cert = await Certificate.create({
             organization: orgId,
+            ownerUserId: userId,
             certificateNo,
             student,
             course,
             completionDate: completionDate ? new Date(completionDate) : new Date(),
-            issuedBy: req.auth.userId,
+            issuedBy: userId,
         });
 
         await Notification.create({
             organization: orgId,
+            ownerUserId: userId,
             title: 'Certificate Issued',
             message: `${certificateNo} issued to ${studentDoc.name} for ${courseDoc.name}.`,
             category: 'Certificate',

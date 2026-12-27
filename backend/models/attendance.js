@@ -7,6 +7,12 @@ const attendanceSchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ownerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+        index: true,
+    },
     batch: { type: mongoose.Schema.Types.ObjectId, ref: 'Batch', required: true },
     student: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', required: true },
     dateKey: { type: String, required: true, trim: true }, // YYYY-MM-DD
@@ -19,8 +25,8 @@ const attendanceSchema = new mongoose.Schema({
     remarks: { type: String, trim: true, default: '' },
 }, { timestamps: true });
 
-// Prevent duplicate attendance record for the same student/batch/day in an organization
-attendanceSchema.index({ organization: 1, batch: 1, student: 1, dateKey: 1 }, { unique: true });
+// Prevent duplicate attendance record for the same user/student/batch/day
+attendanceSchema.index({ ownerUserId: 1, batch: 1, student: 1, dateKey: 1 }, { unique: true });
 
 const Attendance = mongoose.model('Attendance', attendanceSchema);
 exports.Attendance = Attendance;

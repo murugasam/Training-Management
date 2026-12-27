@@ -3,13 +3,17 @@ const router = express.Router();
 const { Schedule } = require('../models/schedule');
 const { Course } = require('../models/course');
 const { Batch } = require('../models/batch');
+const { Trainer } = require('../models/trainer');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
 
 router.get('/', async (req, res) => {
     try {
-        const schedules = await Schedule.find({ organization: req.auth.organizationId })
+        const schedules = await Schedule.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        })
             .populate('course', 'name')
             .populate('batch', 'name')
             .populate('trainer', 'name')
@@ -23,6 +27,7 @@ router.get('/', async (req, res) => {
 router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const { title, course, batch, trainer, dateKey, startTime, endTime, room } = req.body;
         if (!title || !course || !batch || !dateKey || !startTime || !endTime) {
             return res.status(400).json({ message: 'All schedule fields are required.' });
@@ -32,16 +37,20 @@ router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req,
         }
 
         const [courseDoc, batchDoc] = await Promise.all([
-            Course.findOne({ _id: course, organization: orgId }),
-            Batch.findOne({ _id: batch, organization: orgId }),
+            Course.findOne({ _id: course, ownerUserId: userId }),
+            Batch.findOne({ _id: batch, ownerUserId: userId }),
         ]);
         if (!courseDoc || !batchDoc) {
             return res.status(404).json({ message: 'Course or batch not found.' });
         }
+        if (trainer) {
+            const trainerDoc = await Trainer.findOne({ _id: trainer, ownerUserId: userId });
+            if (!trainerDoc) return res.status(404).json({ message: 'Trainer not found.' });
+        }
 
-        // Detect batch or trainer time conflict on the same date
+        // Detect batch or trainer time conflict within this user's schedules
         const sameDay = await Schedule.find({
-            organization: orgId,
+            ownerUserId: userId,
             dateKey,
             status: { $ne: 'Cancelled' },
         });
@@ -58,6 +67,7 @@ router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req,
 
         const created = await Schedule.create({
             organization: orgId,
+            ownerUserId: userId,
             title: String(title).trim(),
             course,
             batch,
@@ -81,7 +91,11 @@ router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req,
 router.put('/:id', requireRole('institute_admin', 'staff', 'trainer'), async (req, res) => {
     try {
         const updated = await Schedule.findOneAndUpdate(
-            { _id: req.params.id, organization: req.auth.organizationId },
+            {
+                _id: req.params.id,
+                ownerUserId: req.user.id,
+                organization: req.auth.organizationId,
+            },
             { ...(req.body.status && { status: req.body.status }) },
             { new: true }
         );

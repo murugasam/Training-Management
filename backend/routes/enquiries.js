@@ -4,13 +4,17 @@ const { Enquiry } = require('../models/enquiry');
 const { Student } = require('../models/students');
 const { Batch } = require('../models/batch');
 const { Course } = require('../models/course');
+const { normalizeName } = require('../utils/normalize');
 const { requireAuth, requireRole, writeAudit } = require('../middleware/auth');
 
 router.use(requireAuth, requireRole('institute_admin', 'staff'));
 
 router.get('/', async (req, res) => {
     try {
-        const enquiries = await Enquiry.find({ organization: req.auth.organizationId })
+        const enquiries = await Enquiry.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        })
             .populate('interestedCourse', 'name')
             .sort({ createdAt: -1 });
         res.json(enquiries);
@@ -22,12 +26,19 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const name = String(req.body.name || '').trim();
         const phone = String(req.body.phone || '').trim();
         if (!name || !phone) return res.status(400).json({ message: 'Name and phone are required.' });
 
+        if (req.body.interestedCourse) {
+            const courseDoc = await Course.findOne({ _id: req.body.interestedCourse, ownerUserId: userId });
+            if (!courseDoc) return res.status(400).json({ message: 'Selected course not found.' });
+        }
+
         const enquiry = await Enquiry.create({
             organization: orgId,
+            ownerUserId: userId,
             name,
             email: String(req.body.email || '').trim().toLowerCase(),
             phone,
@@ -47,7 +58,11 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const enquiry = await Enquiry.findOneAndUpdate(
-            { _id: req.params.id, organization: req.auth.organizationId },
+            {
+                _id: req.params.id,
+                ownerUserId: req.user.id,
+                organization: req.auth.organizationId,
+            },
             {
                 ...(req.body.status && { status: req.body.status }),
                 ...(req.body.notes !== undefined && { notes: String(req.body.notes).trim() }),
@@ -62,17 +77,22 @@ router.put('/:id', async (req, res) => {
     }
 });
 
-// Convert enquiry into a registered Student
+// Convert enquiry into a registered Student (user-owned)
 router.post('/:id/convert', async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
-        const enquiry = await Enquiry.findOne({ _id: req.params.id, organization: orgId });
+        const userId = req.user.id;
+        const enquiry = await Enquiry.findOne({
+            _id: req.params.id,
+            ownerUserId: userId,
+            organization: orgId,
+        });
         if (!enquiry) return res.status(404).json({ message: 'Enquiry not found.' });
 
         const { course, batch } = req.body;
         const [courseDoc, batchDoc] = await Promise.all([
-            Course.findOne({ _id: course, organization: orgId }),
-            Batch.findOne({ _id: batch, organization: orgId }),
+            Course.findOne({ _id: course, ownerUserId: userId }),
+            Batch.findOne({ _id: batch, ownerUserId: userId }),
         ]);
         if (!courseDoc || !batchDoc || String(batchDoc.course) !== String(courseDoc._id)) {
             return res.status(400).json({ message: 'Valid course and matching batch are required.' });
@@ -80,8 +100,10 @@ router.post('/:id/convert', async (req, res) => {
 
         const student = await Student.create({
             organization: orgId,
+            ownerUserId: userId,
             studentId: `STU-${Date.now().toString(36).toUpperCase()}`,
             name: enquiry.name,
+            normalizedName: normalizeName(enquiry.name),
             email: enquiry.email,
             phone: enquiry.phone,
             course,

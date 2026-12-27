@@ -1,11 +1,11 @@
 {
-  "name": "Training Management System",
-  "short_name": "TrainingMS",
-  "description": "Manage subjects, courses, batches, and students both online and offline.",
+  "name": "Cohortly — Training Institute Platform",
+  "short_name": "Cohortly",
+  "description": "Multi-tenant training institute operations platform for students, courses, batches, attendance, and fees.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f1f5f9",
-  "theme_color": "#4f46e5",
+  "background_color": "#f4f7fb",
+  "theme_color": "#0f2147",
   "icons": [
     {
       "src": "/favicon.svg",

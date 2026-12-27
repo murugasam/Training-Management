@@ -14,6 +14,12 @@ const examSchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ownerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+        index: true,
+    },
     title: { type: String, required: true, trim: true },
     course: { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
     batch: { type: mongoose.Schema.Types.ObjectId, ref: 'Batch', required: true },

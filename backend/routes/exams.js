@@ -3,6 +3,7 @@ const router = express.Router();
 const { Exam } = require('../models/exam');
 const { Course } = require('../models/course');
 const { Batch } = require('../models/batch');
+const { Student } = require('../models/students');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
@@ -19,7 +20,10 @@ function computeGrade(marks, maxMarks) {
 
 router.get('/', async (req, res) => {
     try {
-        const exams = await Exam.find({ organization: req.auth.organizationId })
+        const exams = await Exam.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        })
             .populate('course', 'name')
             .populate('batch', 'name')
             .populate('results.student', 'name studentId')
@@ -33,14 +37,15 @@ router.get('/', async (req, res) => {
 router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const { title, course, batch, examDate, maxMarks = 100 } = req.body;
         if (!title || !course || !batch || !examDate) {
             return res.status(400).json({ message: 'Title, course, batch, and date are required.' });
         }
 
         const [courseDoc, batchDoc] = await Promise.all([
-            Course.findOne({ _id: course, organization: orgId }),
-            Batch.findOne({ _id: batch, organization: orgId }),
+            Course.findOne({ _id: course, ownerUserId: userId }),
+            Batch.findOne({ _id: batch, ownerUserId: userId }),
         ]);
         if (!courseDoc || !batchDoc) {
             return res.status(404).json({ message: 'Course or batch not found.' });
@@ -48,6 +53,7 @@ router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req,
 
         const exam = await Exam.create({
             organization: orgId,
+            ownerUserId: userId,
             title: String(title).trim(),
             course,
             batch,
@@ -67,8 +73,12 @@ router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req,
 
 router.post('/:id/results', requireRole('institute_admin', 'staff', 'trainer'), async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const exam = await Exam.findOne({ _id: req.params.id, organization: orgId });
+        const userId = req.user.id;
+        const exam = await Exam.findOne({
+            _id: req.params.id,
+            ownerUserId: userId,
+            organization: req.auth.organizationId,
+        });
         if (!exam) return res.status(404).json({ message: 'Exam not found.' });
 
         const { student, marks, remarks = '' } = req.body;
@@ -76,6 +86,9 @@ router.post('/:id/results', requireRole('institute_admin', 'staff', 'trainer'), 
         if (!student || isNaN(score) || score < 0 || score > exam.maxMarks) {
             return res.status(400).json({ message: `Marks must be between 0 and ${exam.maxMarks}.` });
         }
+
+        const studentDoc = await Student.findOne({ _id: student, ownerUserId: userId });
+        if (!studentDoc) return res.status(404).json({ message: 'Student not found.' });
 
         const grade = computeGrade(score, exam.maxMarks);
         const existingIdx = exam.results.findIndex((r) => String(r.student) === String(student));

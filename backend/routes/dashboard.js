@@ -4,13 +4,17 @@ const { requireAuth } = require('../middleware/auth');
 const { Student } = require('../models/students');
 const { Course } = require('../models/course');
 const { Batch } = require('../models/batch');
+const { Subject } = require('../models/subject');
 const { Trainer } = require('../models/trainer');
 const { Attendance } = require('../models/attendance');
 const { Payment } = require('../models/payment');
 
 router.get('/summary', requireAuth, async (req, res) => {
     try {
+        const userId = req.user.id;
         const orgId = req.auth.organizationId;
+        const ownerFilter = { ownerUserId: userId, organization: orgId };
+
         const todayKey = new Date().toISOString().slice(0, 10);
         const monthStart = new Date();
         monthStart.setDate(1);
@@ -20,6 +24,7 @@ router.get('/summary', requireAuth, async (req, res) => {
             totalStudents,
             activeStudents,
             totalCourses,
+            totalSubjects,
             activeBatches,
             totalTrainers,
             todayAttendanceDocs,
@@ -27,19 +32,20 @@ router.get('/summary', requireAuth, async (req, res) => {
             recentStudents,
             upcomingBatches,
         ] = await Promise.all([
-            Student.countDocuments({ organization: orgId }),
-            Student.countDocuments({ organization: orgId, status: 'Active' }),
-            Course.countDocuments({ organization: orgId }),
-            Batch.countDocuments({ organization: orgId, status: { $in: ['Active', 'Upcoming'] } }),
-            Trainer.countDocuments({ organization: orgId }),
-            Attendance.find({ organization: orgId, dateKey: todayKey }),
-            Payment.find({ organization: orgId }),
-            Student.find({ organization: orgId })
+            Student.countDocuments(ownerFilter),
+            Student.countDocuments({ ...ownerFilter, status: 'Active' }),
+            Course.countDocuments(ownerFilter),
+            Subject.countDocuments(ownerFilter),
+            Batch.countDocuments({ ...ownerFilter, status: { $in: ['Active', 'Upcoming'] } }),
+            Trainer.countDocuments(ownerFilter),
+            Attendance.find({ ...ownerFilter, dateKey: todayKey }),
+            Payment.find(ownerFilter),
+            Student.find(ownerFilter)
                 .populate('course', 'name')
                 .populate('batch', 'name')
                 .sort({ createdAt: -1 })
                 .limit(5),
-            Batch.find({ organization: orgId, endtime: { $gte: new Date() } })
+            Batch.find({ ...ownerFilter, endtime: { $gte: new Date() } })
                 .populate('course', 'name')
                 .populate('trainer', 'name')
                 .sort({ starttime: 1 })
@@ -88,6 +94,7 @@ router.get('/summary', requireAuth, async (req, res) => {
                 totalStudents,
                 activeStudents,
                 totalCourses,
+                totalSubjects,
                 activeBatches,
                 totalTrainers,
                 todayAttendance: {

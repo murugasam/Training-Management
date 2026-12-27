@@ -4,14 +4,18 @@ const { Course } = require('../models/course');
 const { Subject } = require('../models/subject');
 const { Batch } = require('../models/batch');
 const { Trainer } = require('../models/trainer');
+const { normalizeName } = require('../utils/normalize');
 const { requireAuth, requireRole, writeAudit } = require('../middleware/auth');
 
 router.use(requireAuth);
 
-// GET all courses in caller's organization
+// GET all courses owned by the authenticated user
 router.get('/', async (req, res) => {
     try {
-        const courses = await Course.find({ organization: req.auth.organizationId })
+        const courses = await Course.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        })
             .populate('subjects')
             .populate('trainer', 'name email')
             .sort({ name: 1 });
@@ -21,11 +25,12 @@ router.get('/', async (req, res) => {
     }
 });
 
-// GET course by ID
+// GET course by ID (user-owned)
 router.get('/:id', async (req, res) => {
     try {
         const course = await Course.findOne({
             _id: req.params.id,
+            ownerUserId: req.user.id,
             organization: req.auth.organizationId,
         })
             .populate('subjects')
@@ -38,11 +43,13 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// POST create course
+// POST create course (user-scoped)
 router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
-        const name = (req.body.name || '').trim();
+        const userId = req.user.id;
+        const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+        const normalizedName = normalizeName(name);
         const subjects = req.body.subjects;
 
         if (!name) return res.status(400).json({ message: 'Course name is required.' });
@@ -55,27 +62,28 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
             return res.status(400).json({ message: 'A course must have at least 2 distinct subjects.' });
         }
 
-        // Validate subjects belong to THIS organization
+        // Validate subjects belong to THIS user
         const foundSubjects = await Subject.find({
             _id: { $in: uniqueSubjects },
-            organization: orgId,
+            ownerUserId: userId,
         });
         if (foundSubjects.length !== uniqueSubjects.length) {
             return res.status(400).json({ message: 'One or more subject IDs are invalid.' });
         }
 
         if (req.body.trainer) {
-            const trainer = await Trainer.findOne({ _id: req.body.trainer, organization: orgId });
+            const trainer = await Trainer.findOne({ _id: req.body.trainer, ownerUserId: userId });
             if (!trainer) return res.status(400).json({ message: 'Selected trainer not found.' });
         }
 
-        const existing = await Course.findOne({ organization: orgId, name })
-            .collation({ locale: 'en', strength: 2 });
+        const existing = await Course.findOne({ ownerUserId: userId, normalizedName });
         if (existing) return res.status(409).json({ message: `Course "${name}" already exists.` });
 
         const saved = await Course.create({
             organization: orgId,
+            ownerUserId: userId,
             name,
+            normalizedName,
             code: String(req.body.code || '').trim(),
             description: String(req.body.description || '').trim(),
             duration: String(req.body.duration || '12 Weeks').trim(),
@@ -95,11 +103,12 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     }
 });
 
-// PUT update course
+// PUT update course (user-owned)
 router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const name = (req.body.name || '').trim();
+        const userId = req.user.id;
+        const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+        const normalizedName = normalizeName(name);
         const subjects = req.body.subjects;
 
         if (!name) return res.status(400).json({ message: 'Course name is required.' });
@@ -107,26 +116,44 @@ router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => 
             return res.status(400).json({ message: 'A course must have at least 2 subjects.' });
         }
 
+        const course = await Course.findOne({
+            _id: req.params.id,
+            ownerUserId: userId,
+            organization: req.auth.organizationId,
+        });
+        if (!course) return res.status(404).json({ message: 'Course not found.' });
+
         const uniqueSubjects = [...new Set(subjects)];
         const foundSubjects = await Subject.find({
             _id: { $in: uniqueSubjects },
-            organization: orgId,
+            ownerUserId: userId,
         });
         if (foundSubjects.length !== uniqueSubjects.length) {
             return res.status(400).json({ message: 'One or more subject IDs are invalid.' });
         }
 
-        const course = await Course.findOne({ _id: req.params.id, organization: orgId });
-        if (!course) return res.status(404).json({ message: 'Course not found.' });
+        const existing = await Course.findOne({
+            ownerUserId: userId,
+            normalizedName,
+            _id: { $ne: course._id },
+        });
+        if (existing) return res.status(409).json({ message: `Course "${name}" already exists.` });
 
         course.name = name;
+        course.normalizedName = normalizedName;
         course.subjects = uniqueSubjects;
         if (req.body.code !== undefined) course.code = String(req.body.code).trim();
         if (req.body.description !== undefined) course.description = String(req.body.description).trim();
         if (req.body.duration !== undefined) course.duration = String(req.body.duration).trim();
         if (req.body.fees !== undefined) course.fees = Number(req.body.fees) || 0;
         if (req.body.status !== undefined) course.status = req.body.status;
-        if (req.body.trainer !== undefined) course.trainer = req.body.trainer || null;
+        if (req.body.trainer !== undefined) {
+            if (req.body.trainer) {
+                const trainer = await Trainer.findOne({ _id: req.body.trainer, ownerUserId: userId });
+                if (!trainer) return res.status(400).json({ message: 'Selected trainer not found.' });
+            }
+            course.trainer = req.body.trainer || null;
+        }
         if (Array.isArray(req.body.syllabus)) course.syllabus = req.body.syllabus;
 
         const updated = await course.save();
@@ -139,21 +166,25 @@ router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => 
     }
 });
 
-// DELETE course
+// DELETE course (user-owned)
 router.delete('/:id', requireRole('institute_admin'), async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const course = await Course.findOne({ _id: req.params.id, organization: orgId });
+        const userId = req.user.id;
+        const course = await Course.findOne({
+            _id: req.params.id,
+            ownerUserId: userId,
+            organization: req.auth.organizationId,
+        });
         if (!course) return res.status(404).json({ message: 'Course not found.' });
 
-        const batchExists = await Batch.findOne({ organization: orgId, course: req.params.id });
+        const batchExists = await Batch.findOne({ ownerUserId: userId, course: req.params.id });
         if (batchExists) {
             return res.status(409).json({
                 message: `Cannot delete course "${course.name}" — batch "${batchExists.name}" is associated with it.`,
             });
         }
 
-        await Course.deleteOne({ _id: req.params.id, organization: orgId });
+        await Course.deleteOne({ _id: req.params.id, ownerUserId: userId });
         await writeAudit(req, 'DELETE', 'Course', course._id, course.name);
         res.json({ message: 'Course deleted successfully.' });
     } catch (err) {

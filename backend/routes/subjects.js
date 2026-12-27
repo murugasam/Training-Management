@@ -2,26 +2,30 @@ const express = require('express');
 const router = express.Router();
 const { Subject } = require('../models/subject');
 const { Course } = require('../models/course');
+const { normalizeName } = require('../utils/normalize');
 const { requireAuth, requireRole, writeAudit } = require('../middleware/auth');
 
 router.use(requireAuth);
 
-// GET all subjects in caller's organization
+// GET all subjects owned by the authenticated user
 router.get('/', async (req, res) => {
     try {
-        const subjects = await Subject.find({ organization: req.auth.organizationId })
-            .sort({ name: 1 });
+        const subjects = await Subject.find({
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        }).sort({ name: 1 });
         res.json(subjects);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 });
 
-// GET subject by ID (tenant isolated)
+// GET subject by ID (user-owned)
 router.get('/:id', async (req, res) => {
     try {
         const subject = await Subject.findOne({
             _id: req.params.id,
+            ownerUserId: req.user.id,
             organization: req.auth.organizationId,
         });
         if (!subject) return res.status(404).json({ message: 'Subject not found.' });
@@ -32,23 +36,26 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// POST create subject
+// POST create subject (duplicate check scoped strictly to ownerUserId + normalizedName)
 router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
-        const name = (req.body.name || '').trim();
-        const code = (req.body.code || '').trim();
-        const description = (req.body.description || '').trim();
+        const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+        const normalizedName = normalizeName(name);
+        const code = String(req.body.code || '').trim();
+        const description = String(req.body.description || '').trim();
         if (!name) return res.status(400).json({ message: 'Subject name is required.' });
 
         const existing = await Subject.findOne({
-            organization: req.auth.organizationId,
-            name,
-        }).collation({ locale: 'en', strength: 2 });
+            ownerUserId: req.user.id,
+            normalizedName,
+        });
         if (existing) return res.status(409).json({ message: `Subject "${name}" already exists.` });
 
         const saved = await Subject.create({
             organization: req.auth.organizationId,
+            ownerUserId: req.user.id,
             name,
+            normalizedName,
             code,
             description,
         });
@@ -60,26 +67,29 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     }
 });
 
-// PUT update subject
+// PUT update subject (user-owned)
 router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
-        const name = (req.body.name || '').trim();
+        const name = String(req.body.name || '').trim().replace(/\s+/g, ' ');
+        const normalizedName = normalizeName(name);
         if (!name) return res.status(400).json({ message: 'Subject name is required.' });
-
-        const existing = await Subject.findOne({
-            organization: req.auth.organizationId,
-            name,
-            _id: { $ne: req.params.id },
-        }).collation({ locale: 'en', strength: 2 });
-        if (existing) return res.status(409).json({ message: `Subject "${name}" already exists.` });
 
         const subject = await Subject.findOne({
             _id: req.params.id,
+            ownerUserId: req.user.id,
             organization: req.auth.organizationId,
         });
         if (!subject) return res.status(404).json({ message: 'Subject not found.' });
 
+        const existing = await Subject.findOne({
+            ownerUserId: req.user.id,
+            normalizedName,
+            _id: { $ne: subject._id },
+        });
+        if (existing) return res.status(409).json({ message: `Subject "${name}" already exists.` });
+
         subject.name = name;
+        subject.normalizedName = normalizedName;
         if (req.body.code !== undefined) subject.code = String(req.body.code).trim();
         if (req.body.description !== undefined) subject.description = String(req.body.description).trim();
         const updated = await subject.save();
@@ -91,17 +101,18 @@ router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => 
     }
 });
 
-// DELETE subject — blocked if used in any course in this org
-router.delete('/:id', requireRole('institute_admin'), async (req, res) => {
+// DELETE subject — blocked if used in any of this user's courses
+router.delete('/:id', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
         const subject = await Subject.findOne({
             _id: req.params.id,
+            ownerUserId: req.user.id,
             organization: req.auth.organizationId,
         });
         if (!subject) return res.status(404).json({ message: 'Subject not found.' });
 
         const usedInCourse = await Course.findOne({
-            organization: req.auth.organizationId,
+            ownerUserId: req.user.id,
             subjects: req.params.id,
         });
         if (usedInCourse) {
@@ -110,7 +121,7 @@ router.delete('/:id', requireRole('institute_admin'), async (req, res) => {
             });
         }
 
-        await Subject.deleteOne({ _id: req.params.id, organization: req.auth.organizationId });
+        await Subject.deleteOne({ _id: req.params.id, ownerUserId: req.user.id });
         await writeAudit(req, 'DELETE', 'Subject', subject._id, subject.name);
         res.json({ message: 'Subject deleted successfully.' });
     } catch (err) {

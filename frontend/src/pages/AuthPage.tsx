@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { BrandLogo } from '../components/common/BrandLogo'
 import './AuthPage.css'
 
 interface AuthPageProps {
@@ -68,8 +69,8 @@ export function AuthPage({
         </button>
         <div className="auth-brand-copy">
           <div className="auth-brand-title">
-            <span className="auth-mark" aria-hidden="true" />
-            Training Management System
+            <BrandLogo size={28} />
+            Cohortly
           </div>
           <h1>Multi-tenant training institute platform.</h1>
           <p>

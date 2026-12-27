@@ -94,6 +94,7 @@ async function requireAuth(req, res, next) {
             email: user.email,
             permissions: user.permissions || [],
         };
+        req.user = { id: req.auth.userId, ...req.auth };
         next();
     } catch (err) {
         res.status(401).json({ message: 'Invalid authentication session.' });

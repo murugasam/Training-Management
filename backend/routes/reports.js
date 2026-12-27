@@ -11,7 +11,10 @@ router.use(requireAuth, requireRole('institute_admin', 'staff'));
 
 router.get('/overview', async (req, res) => {
     try {
+        const userId = req.user.id;
         const orgId = req.auth.organizationId;
+        const ownerFilter = { ownerUserId: userId, organization: orgId };
+
         const from = req.query.from ? new Date(req.query.from) : null;
         const to = req.query.to ? new Date(req.query.to) : null;
         const dateFilter = {};
@@ -20,11 +23,11 @@ router.get('/overview', async (req, res) => {
         const createdFilter = Object.keys(dateFilter).length ? { createdAt: dateFilter } : {};
 
         const [students, courses, attendance, payments, trainers] = await Promise.all([
-            Student.find({ organization: orgId, ...createdFilter }).populate('course', 'name'),
-            Course.find({ organization: orgId }),
-            Attendance.find({ organization: orgId, ...createdFilter }),
-            Payment.find({ organization: orgId, ...createdFilter }).populate('student', 'name'),
-            Trainer.find({ organization: orgId }),
+            Student.find({ ...ownerFilter, ...createdFilter }).populate('course', 'name'),
+            Course.find(ownerFilter),
+            Attendance.find({ ...ownerFilter, ...createdFilter }),
+            Payment.find({ ...ownerFilter, ...createdFilter }).populate('student', 'name'),
+            Trainer.find(ownerFilter),
         ]);
 
         const totalCollected = payments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);

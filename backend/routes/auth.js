@@ -57,6 +57,7 @@ router.post('/signup', async (req, res) => {
             passwordHash: hashPassword(password),
             role: 'institute_admin',
             organization: org._id,
+            organizationName: org.name,
         });
 
         const token = signToken({ userId: user._id.toString() });
@@ -158,31 +159,71 @@ router.post('/change-password', requireAuth, async (req, res) => {
     }
 });
 
-// GET /api/auth/users — list users within the caller's organization
+function sanitizeUser(u, fallbackOrgName = '') {
+    return {
+        _id: u._id,
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        status: u.status,
+        organizationId: u.organization && u.organization._id ? u.organization._id : u.organization,
+        organizationName: (u.organization && u.organization.name) || u.organizationName || fallbackOrgName,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+    };
+}
+
+function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// GET /api/auth/users — list users within the caller's organization (supports ?search=&role=&status=)
 router.get('/users', requireAuth, requireRole('institute_admin'), async (req, res) => {
     try {
-        const users = await User.find({ organization: req.auth.organizationId })
+        const filter = { organization: req.auth.organizationId };
+        if (req.query.role && ROLES.includes(req.query.role)) {
+            filter.role = req.query.role;
+        }
+        if (req.query.status && ['active', 'inactive'].includes(req.query.status)) {
+            filter.status = req.query.status;
+        }
+        if (req.query.search) {
+            const regex = new RegExp(escapeRegex(String(req.query.search).trim()), 'i');
+            filter.$or = [{ name: regex }, { email: regex }];
+        }
+
+        const users = await User.find(filter)
             .select('-passwordHash')
+            .populate('organization', 'name')
             .sort({ createdAt: -1 });
-        res.json(users);
+        res.json(users.map((u) => sanitizeUser(u, req.auth.organizationName)));
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 });
 
-// POST /api/auth/users — Institute Admin creates staff/trainer/student inside their own organization
+// POST /api/auth/users — Institute Admin creates users inside their own organization
 router.post('/users', requireAuth, requireRole('institute_admin'), async (req, res) => {
     try {
         const name = String(req.body.name || '').trim();
         const email = String(req.body.email || '').trim().toLowerCase();
         const password = String(req.body.password || '');
-        const role = ROLES.includes(req.body.role) && req.body.role !== 'super_admin'
-            ? req.body.role
-            : 'staff';
+        const requestedRole = String(req.body.role || 'staff').trim();
 
-        if (!name || !email || password.length < 6) {
-            return res.status(400).json({ message: 'Name, valid email, and password (6+ chars) are required.' });
+        if (!name) {
+            return res.status(400).json({ message: 'Full name is required.' });
         }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ message: 'A valid email address is required.' });
+        }
+        if (password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters.' });
+        }
+
+        const role = ROLES.includes(requestedRole) && requestedRole !== 'super_admin'
+            ? requestedRole
+            : 'staff';
 
         const existing = await User.findOne({ email });
         if (existing) {
@@ -194,19 +235,143 @@ router.post('/users', requireAuth, requireRole('institute_admin'), async (req, r
             email,
             passwordHash: hashPassword(password),
             role,
+            status: 'active',
             organization: req.auth.organizationId,
+            organizationName: req.auth.organizationName,
         });
 
         await writeAudit(req, 'CREATE_USER', 'User', created._id, `Role: ${role}`);
-        res.status(201).json({
-            _id: created._id,
-            name: created.name,
-            email: created.email,
-            role: created.role,
-            status: created.status,
-        });
+        res.status(201).json(sanitizeUser(created, req.auth.organizationName));
     } catch (err) {
+        if (err.code === 11000) {
+            return res.status(409).json({ message: 'An account with this email already exists.' });
+        }
         res.status(400).json({ message: err.message });
+    }
+});
+
+// PUT /api/auth/users/:id — Edit a user within the caller's organization
+router.put('/users/:id', requireAuth, requireRole('institute_admin'), async (req, res) => {
+    try {
+        const target = await User.findOne({
+            _id: req.params.id,
+            organization: req.auth.organizationId,
+        });
+        if (!target) {
+            return res.status(404).json({ message: 'User not found in your organization.' });
+        }
+        if (target.role === 'super_admin' && req.auth.role !== 'super_admin') {
+            return res.status(403).json({ message: 'Cannot modify a super admin account.' });
+        }
+
+        if (req.body.name !== undefined) {
+            const name = String(req.body.name).trim();
+            if (!name) return res.status(400).json({ message: 'Name cannot be empty.' });
+            target.name = name;
+        }
+        if (req.body.email !== undefined) {
+            const email = String(req.body.email).trim().toLowerCase();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                return res.status(400).json({ message: 'Valid email is required.' });
+            }
+            if (email !== target.email) {
+                const dup = await User.findOne({ email, _id: { $ne: target._id } });
+                if (dup) return res.status(409).json({ message: 'An account with this email already exists.' });
+                target.email = email;
+            }
+        }
+        if (req.body.role !== undefined) {
+            const requestedRole = String(req.body.role).trim();
+            if (!ROLES.includes(requestedRole) || (requestedRole === 'super_admin' && req.auth.role !== 'super_admin')) {
+                return res.status(400).json({ message: 'Invalid or unauthorized role assignment.' });
+            }
+            if (String(target._id) === req.auth.userId && requestedRole !== target.role) {
+                return res.status(400).json({ message: 'You cannot change your own role.' });
+            }
+            target.role = requestedRole;
+        }
+        if (req.body.status !== undefined) {
+            if (!['active', 'inactive'].includes(req.body.status)) {
+                return res.status(400).json({ message: 'Status must be active or inactive.' });
+            }
+            if (String(target._id) === req.auth.userId && req.body.status !== 'active') {
+                return res.status(400).json({ message: 'You cannot deactivate your own account.' });
+            }
+            target.status = req.body.status;
+        }
+        if (req.body.password !== undefined && String(req.body.password).length > 0) {
+            if (String(req.body.password).length < 6) {
+                return res.status(400).json({ message: 'Password must be at least 6 characters.' });
+            }
+            target.passwordHash = hashPassword(String(req.body.password));
+        }
+
+        await target.save();
+        await writeAudit(req, 'UPDATE_USER', 'User', target._id, `Role: ${target.role}, Status: ${target.status}`);
+        res.json(sanitizeUser(target, req.auth.organizationName));
+    } catch (err) {
+        if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid user ID.' });
+        if (err.code === 11000) return res.status(409).json({ message: 'Email already in use.' });
+        res.status(400).json({ message: err.message });
+    }
+});
+
+// PATCH /api/auth/users/:id/status — Activate or deactivate a user in the caller's organization
+router.patch('/users/:id/status', requireAuth, requireRole('institute_admin'), async (req, res) => {
+    try {
+        const status = req.body.status;
+        if (!['active', 'inactive'].includes(status)) {
+            return res.status(400).json({ message: 'Status must be active or inactive.' });
+        }
+        if (String(req.params.id) === req.auth.userId && status !== 'active') {
+            return res.status(400).json({ message: 'You cannot deactivate your own account.' });
+        }
+
+        const target = await User.findOne({
+            _id: req.params.id,
+            organization: req.auth.organizationId,
+        });
+        if (!target) {
+            return res.status(404).json({ message: 'User not found in your organization.' });
+        }
+        if (target.role === 'super_admin' && req.auth.role !== 'super_admin') {
+            return res.status(403).json({ message: 'Cannot change status of a super admin account.' });
+        }
+
+        target.status = status;
+        await target.save();
+        await writeAudit(req, 'SET_USER_STATUS', 'User', target._id, `Status: ${status}`);
+        res.json(sanitizeUser(target, req.auth.organizationName));
+    } catch (err) {
+        if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid user ID.' });
+        res.status(400).json({ message: err.message });
+    }
+});
+
+// DELETE /api/auth/users/:id — Remove a user from the caller's organization
+router.delete('/users/:id', requireAuth, requireRole('institute_admin'), async (req, res) => {
+    try {
+        if (String(req.params.id) === req.auth.userId) {
+            return res.status(400).json({ message: 'You cannot delete your own account.' });
+        }
+
+        const target = await User.findOne({
+            _id: req.params.id,
+            organization: req.auth.organizationId,
+        });
+        if (!target) {
+            return res.status(404).json({ message: 'User not found in your organization.' });
+        }
+        if (target.role === 'super_admin' && req.auth.role !== 'super_admin') {
+            return res.status(403).json({ message: 'Cannot delete a super admin account.' });
+        }
+
+        await User.deleteOne({ _id: target._id, organization: req.auth.organizationId });
+        await writeAudit(req, 'DELETE_USER', 'User', target._id, target.email);
+        res.json({ message: 'User removed from organization.' });
+    } catch (err) {
+        if (err.name === 'CastError') return res.status(400).json({ message: 'Invalid user ID.' });
+        res.status(500).json({ message: err.message });
     }
 });
 

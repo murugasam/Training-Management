@@ -7,7 +7,8 @@ import { ToastContainer } from './components/common/Toast'
 import { Modal } from './components/common/Modal'
 import { Button } from './components/common/Button'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
-import { TrashIcon } from './components/common/Icons'
+import { BrandLogo } from './components/common/BrandLogo'
+import { LogOutIcon, TrashIcon, SunIcon, MoonIcon } from './components/common/Icons'
 import { LandingPage } from './pages/LandingPage'
 import { AuthPage } from './pages/AuthPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -106,9 +107,11 @@ function App() {
 
   const handleLogout = async () => {
     await logout()
-    window.location.hash = ''
-    setView('landing')
+    setSidebarOpen(false)
     setActiveTab('dashboard')
+    setAuthMode('login')
+    window.location.hash = 'login'
+    setView('auth')
     showToast('Signed out safely')
   }
 
@@ -166,7 +169,11 @@ function App() {
   if (view === 'landing' || !user) {
     return (
       <>
-        <LandingPage onOpenAuth={openAuth} />
+        <LandingPage
+          onOpenAuth={openAuth}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        />
         <ToastContainer toasts={toasts} />
       </>
     )
@@ -216,7 +223,7 @@ function App() {
     <div className="saas-shell">
       <aside className={`saas-sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
-          <span className="brand-square" />
+          <BrandLogo size={26} />
           <div>
             <strong>{user.organizationName}</strong>
             <small>{user.role.replace('_', ' ')}</small>
@@ -234,6 +241,20 @@ function App() {
             </button>
           ))}
         </nav>
+        <div className="sidebar-footer">
+          <div className="sidebar-user">
+            <strong>{user.name}</strong>
+            <small>{user.email}</small>
+          </div>
+          <button
+            type="button"
+            className="sidebar-signout-btn"
+            onClick={() => void handleLogout()}
+          >
+            <LogOutIcon />
+            <span>Sign Out</span>
+          </button>
+        </div>
       </aside>
 
       <div className="saas-main">
@@ -259,13 +280,20 @@ function App() {
               type="button"
               className="theme-toggle"
               onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
             >
-              {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+              {theme === 'light' ? <MoonIcon /> : <SunIcon />}
+              <span className="topbar-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
             </button>
             <span className="user-chip">{user.name}</span>
-            <Button variant="ghost" onClick={() => void handleLogout()}>
-              Sign Out
-            </Button>
+            <button
+              type="button"
+              className="signout-button"
+              onClick={() => void handleLogout()}
+            >
+              <LogOutIcon />
+              <span className="topbar-label">Sign Out</span>
+            </button>
           </div>
         </header>
 

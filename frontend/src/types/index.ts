@@ -14,6 +14,19 @@ export interface AuthUser {
   organizationName: string
 }
 
+export interface OrganizationUser {
+  _id: string
+  id?: string
+  name: string
+  email: string
+  role: UserRole
+  status: 'active' | 'inactive'
+  organizationId?: string
+  organizationName?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
 export interface Subject {
   _id: string
   name: string

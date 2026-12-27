@@ -7,22 +7,16 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
 
-// GET attendance (?batch=&dateKey=&student=)
+// GET attendance (?batch=&dateKey=&student=) — scoped to ownerUserId
 router.get('/', async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const filter = { organization: orgId };
+        const filter = {
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        };
         if (req.query.batch) filter.batch = req.query.batch;
         if (req.query.dateKey) filter.dateKey = req.query.dateKey;
         if (req.query.student) filter.student = req.query.student;
-
-        if (req.auth.role === 'student') {
-            const ownStudents = await Student.find({
-                organization: orgId,
-                $or: [{ user: req.auth.userId }, { email: req.auth.email }],
-            }).select('_id');
-            filter.student = { $in: ownStudents.map((s) => s._id) };
-        }
 
         const records = await Attendance.find(filter)
             .populate('batch', 'name')
@@ -34,35 +28,37 @@ router.get('/', async (req, res) => {
     }
 });
 
-// POST mark attendance (prevents duplicate per student/batch/dateKey)
+// POST mark attendance (prevents duplicate per ownerUserId/student/batch/dateKey)
 router.post('/', requireRole('institute_admin', 'staff', 'trainer'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const { batch, student, dateKey, status, remarks } = req.body;
         if (!batch || !student || !dateKey || !status) {
             return res.status(400).json({ message: 'Batch, student, date, and status are required.' });
         }
 
         const [batchDoc, studentDoc] = await Promise.all([
-            Batch.findOne({ _id: batch, organization: orgId }),
-            Student.findOne({ _id: student, organization: orgId }),
+            Batch.findOne({ _id: batch, ownerUserId: userId }),
+            Student.findOne({ _id: student, ownerUserId: userId }),
         ]);
         if (!batchDoc || !studentDoc) {
             return res.status(404).json({ message: 'Batch or student not found.' });
         }
 
-        const existing = await Attendance.findOne({ organization: orgId, batch, student, dateKey });
+        const existing = await Attendance.findOne({ ownerUserId: userId, batch, student, dateKey });
         if (existing) {
             return res.status(409).json({ message: 'Attendance already marked for this student on this date.' });
         }
 
         const created = await Attendance.create({
             organization: orgId,
+            ownerUserId: userId,
             batch,
             student,
             dateKey,
             status,
-            markedBy: req.auth.userId,
+            markedBy: userId,
             remarks: String(remarks || '').trim(),
         });
         const populated = await created.populate([

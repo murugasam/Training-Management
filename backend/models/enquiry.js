@@ -7,6 +7,12 @@ const enquirySchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ownerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+        index: true,
+    },
     name: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true, default: '' },
     phone: { type: String, required: true, trim: true },

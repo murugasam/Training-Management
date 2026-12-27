@@ -10,17 +10,11 @@ router.use(requireAuth);
 
 router.get('/', async (req, res) => {
     try {
-        const orgId = req.auth.organizationId;
-        const filter = { organization: orgId };
+        const filter = {
+            ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
+        };
         if (req.query.status) filter.status = req.query.status;
-
-        if (req.auth.role === 'student') {
-            const ownStudents = await Student.find({
-                organization: orgId,
-                $or: [{ user: req.auth.userId }, { email: req.auth.email }],
-            }).select('_id');
-            filter.student = { $in: ownStudents.map((s) => s._id) };
-        }
 
         const payments = await Payment.find(filter)
             .populate('student', 'name studentId email')
@@ -35,11 +29,12 @@ router.get('/', async (req, res) => {
 router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
     try {
         const orgId = req.auth.organizationId;
+        const userId = req.user.id;
         const { student, course, totalFee, discount = 0, amountPaid, paymentMethod, dueDate, notes } = req.body;
 
         const [studentDoc, courseDoc] = await Promise.all([
-            Student.findOne({ _id: student, organization: orgId }),
-            Course.findOne({ _id: course, organization: orgId }),
+            Student.findOne({ _id: student, ownerUserId: userId }),
+            Course.findOne({ _id: course, ownerUserId: userId }),
         ]);
         if (!studentDoc || !courseDoc) {
             return res.status(404).json({ message: 'Student or course not found.' });
@@ -60,6 +55,7 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
         const receiptNo = `RCPT-${Date.now().toString(36).toUpperCase()}`;
         const payment = await Payment.create({
             organization: orgId,
+            ownerUserId: userId,
             student,
             course,
             totalFee: fee,
@@ -74,6 +70,7 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
 
         await Notification.create({
             organization: orgId,
+            ownerUserId: userId,
             title: 'Payment Recorded',
             message: `Receipt ${receiptNo}: ${paid} received from ${studentDoc.name}.`,
             category: 'Payment',

@@ -1,5 +1,6 @@
 import type {
   AuthUser,
+  OrganizationUser,
   Subject,
   Course,
   Batch,
@@ -77,10 +78,14 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   if (!response.ok) {
     const errBody = await response.json().catch(() => ({}))
+    const fallback =
+      response.status === 502 || response.status === 503 || response.status === 504
+        ? 'Cannot reach the backend server. Make sure the backend is running on http://localhost:3000 (cd backend; npm start).'
+        : `Request failed (${response.status})`
     const message =
       (errBody as { message?: string; error?: string }).message ||
       (errBody as { error?: string }).error ||
-      `Request failed (${response.status})`
+      fallback
     throw new Error(message)
   }
 
@@ -110,9 +115,31 @@ export const api = {
       }),
     logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' }),
     me: () => request<{ user: AuthUser }>('/auth/me'),
-    users: () => request<Array<{ _id: string; name: string; email: string; role: string; status: string }>>('/auth/users'),
+    users: (params?: { search?: string; role?: string; status?: string }) => {
+      const q = new URLSearchParams()
+      if (params?.search) q.set('search', params.search)
+      if (params?.role) q.set('role', params.role)
+      if (params?.status) q.set('status', params.status)
+      const qs = q.toString()
+      return request<OrganizationUser[]>(`/auth/users${qs ? `?${qs}` : ''}`)
+    },
     createUser: (payload: { name: string; email: string; password: string; role: string }) =>
-      request('/auth/users', { method: 'POST', body: JSON.stringify(payload) }),
+      request<OrganizationUser>('/auth/users', { method: 'POST', body: JSON.stringify(payload) }),
+    updateUser: (
+      id: string,
+      payload: { name?: string; email?: string; role?: string; status?: string; password?: string }
+    ) =>
+      request<OrganizationUser>(`/auth/users/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+    updateUserStatus: (id: string, status: 'active' | 'inactive') =>
+      request<OrganizationUser>(`/auth/users/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }),
+    deleteUser: (id: string) =>
+      request<{ message: string }>(`/auth/users/${id}`, { method: 'DELETE' }),
   },
 
   dashboard: {

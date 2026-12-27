@@ -7,6 +7,12 @@ const trainerSchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ownerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+        index: true,
+    },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     name: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true, default: '' },

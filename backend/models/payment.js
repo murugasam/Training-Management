@@ -7,6 +7,12 @@ const paymentSchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ownerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+        index: true,
+    },
     student: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', required: true },
     course: { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
     totalFee: { type: Number, required: true, min: 0 },
@@ -28,7 +34,7 @@ const paymentSchema = new mongoose.Schema({
     notes: { type: String, trim: true, default: '' },
 }, { timestamps: true });
 
-paymentSchema.index({ organization: 1, receiptNo: 1 }, { unique: true });
+paymentSchema.index({ ownerUserId: 1, receiptNo: 1 }, { unique: true });
 
 const Payment = mongoose.model('Payment', paymentSchema);
 exports.Payment = Payment;
