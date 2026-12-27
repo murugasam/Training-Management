@@ -21,7 +21,25 @@ if (fs.existsSync(envPath)) {
 
 function createApp() {
     const app = express();
-    app.use(cors({ origin: true, credentials: true }));
+    const configuredOrigins = (process.env.FRONTEND_URL || '')
+        .split(',')
+        .map(origin => origin.trim())
+        .filter(Boolean);
+
+    app.use(cors({
+        credentials: true,
+        origin(origin, callback) {
+            if (!origin) return callback(null, true);
+            if (configuredOrigins.includes(origin)) return callback(null, true);
+            if (process.env.NODE_ENV !== 'production' &&
+                /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+                return callback(null, true);
+            }
+            const error = new Error('Origin is not allowed by CORS');
+            error.status = 403;
+            return callback(error);
+        },
+    }));
     app.use(express.json());
 
     app.get('/api/health', (req, res) => {
@@ -33,6 +51,7 @@ function createApp() {
             timestamp: new Date().toISOString(),
         });
     });
+    app.get('/health', (req, res) => res.redirect(307, '/api/health'));
 
     app.use('/api/auth', require('./routes/auth'));
     app.use('/api/dashboard', require('./routes/dashboard'));
@@ -51,6 +70,19 @@ function createApp() {
     app.use('/api/reports', require('./routes/reports'));
     app.use('/api/organizations', require('./routes/organizations'));
 
+    app.use((err, req, res, next) => {
+        const status = err.status || 500;
+        console.error('[request_error]', {
+            status,
+            method: req.method,
+            path: req.path,
+            message: err.message || 'Unknown error',
+        });
+        res.status(status).json({
+            error: status >= 500 ? 'Internal server error' : (err.message || 'Request failed'),
+        });
+    });
+
     return app;
 }
 
@@ -61,15 +93,20 @@ if (require.main === module) {
         process.exit(1);
     }
 
-    mongoose.connect(mongoUri)
-        .then(() => console.log('Connected to MongoDB'))
-        .catch(err => console.error('Could not connect to MongoDB', err));
-
     const app = createApp();
-    const PORT = process.env.PORT || 3000;
-    app.listen(PORT, () => {
-        console.log(`Server is running on port ${PORT}`);
-    });
+    const PORT = process.env.PORT || 5000;
+
+    mongoose.connect(mongoUri)
+        .then(() => {
+            console.log('Connected to MongoDB');
+            app.listen(PORT, '0.0.0.0', () => {
+                console.log(`Server is running on port ${PORT}`);
+            });
+        })
+        .catch(err => {
+            console.error('Could not connect to MongoDB:', err.message);
+            process.exit(1);
+        });
 }
 
 module.exports = { createApp };

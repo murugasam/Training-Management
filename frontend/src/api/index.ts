@@ -21,7 +21,7 @@ import type {
 
 const API_BASE_URL = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_BASE_URL || '/api'
+    ?.VITE_API_URL || '/api'
 ).replace(/\/$/, '')
 
 const TOKEN_KEY = 'tms_auth_token'
@@ -80,7 +80,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     const errBody = await response.json().catch(() => ({}))
     const fallback =
       response.status === 502 || response.status === 503 || response.status === 504
-        ? 'Cannot reach the backend server. Make sure the backend is running on http://localhost:3000 (cd backend; npm start).'
+        ? 'Cannot reach the backend server. Verify the API configuration and backend availability.'
         : `Request failed (${response.status})`
     const message =
       (errBody as { message?: string; error?: string }).message ||

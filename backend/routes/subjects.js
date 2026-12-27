@@ -47,6 +47,7 @@ router.post('/', requireRole('institute_admin', 'staff'), async (req, res) => {
 
         const existing = await Subject.findOne({
             ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
             normalizedName,
         });
         if (existing) return res.status(409).json({ message: `Subject "${name}" already exists.` });
@@ -83,6 +84,7 @@ router.put('/:id', requireRole('institute_admin', 'staff'), async (req, res) => 
 
         const existing = await Subject.findOne({
             ownerUserId: req.user.id,
+            organization: req.auth.organizationId,
             normalizedName,
             _id: { $ne: subject._id },
         });

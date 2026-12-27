@@ -4,7 +4,9 @@ const { AuditLog } = require('../models/auditLog');
 
 const SESSION_SECRET =
     process.env.SESSION_SECRET ||
-    crypto.createHash('sha256').update(process.env.MONGODB_URI || 'tms-dev-secret-change-in-prod').digest('hex');
+    (process.env.NODE_ENV === 'production'
+        ? (() => { throw new Error('SESSION_SECRET is required in production'); })()
+        : crypto.createHash('sha256').update(process.env.MONGODB_URI || 'tms-dev-secret-change-in-prod').digest('hex'));
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
