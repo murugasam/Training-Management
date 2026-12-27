@@ -28,7 +28,6 @@ Required environment variables:
 
 - `MONGODB_URI`: MongoDB Atlas connection string for the existing database.
 - `SESSION_SECRET` (optional): a unique, long random secret. If omitted, the server generates one at startup, so users must sign in again after a server restart or redeploy.
-- `FRONTEND_URL`: the exact deployed Vercel origin, for example `https://your-app.vercel.app`. Multiple origins can be comma-separated.
 - `NODE_ENV=production`
 - `PORT`: normally leave unset because Render supplies this automatically; the app falls back to `5000` for local use.
 
@@ -44,7 +43,7 @@ Do not set `MONGODB_URI` or `SESSION_SECRET` in Vercel.
 
 ## CORS
 
-Set `FRONTEND_URL` on Render to the exact Vercel origin. Include `https://` and omit trailing slash and path. If Vercel preview deployments are used, add each allowed origin comma-separated. Render also needs to be redeployed after environment changes.
+The backend reflects the request `Origin` with `credentials: true`, so both local development and deployed frontend origins (including Vercel production and preview URLs) are allowed without configuring `FRONTEND_URL`.
 
 ## Local development
 
