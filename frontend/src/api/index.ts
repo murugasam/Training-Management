@@ -19,10 +19,19 @@ import type {
   StudentInput,
 } from '../types'
 
-const API_BASE_URL = (
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_URL || '/api'
-).replace(/\/$/, '')
+function resolveApiBaseUrl(): string {
+  const raw = (
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_API_URL || '/api'
+  )
+    .trim()
+    .replace(/\/+$/, '')
+
+  if (!raw || raw === '/api') return '/api'
+  return raw.endsWith('/api') ? raw : `${raw}/api`
+}
+
+const API_BASE_URL = resolveApiBaseUrl()
 
 const TOKEN_KEY = 'tms_auth_token'
 const CACHE_PREFIX = 'tms_tenant_cache_'
@@ -62,19 +71,25 @@ export function clearClientCaches(): void {
   }
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function fetchApi(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const url = `${API_BASE_URL}${endpoint}`
   const token = getToken()
 
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    })
+  } catch {
+    throw new Error(
+      'Cannot reach the backend server. Verify the API configuration and backend availability.'
+    )
+  }
 
   if (!response.ok) {
     const errBody = await response.json().catch(() => ({}))
@@ -89,7 +104,27 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     throw new Error(message)
   }
 
+  return response
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetchApi(endpoint, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  })
+
   if (response.status === 204) return undefined as T
+
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('text/html')) {
+    throw new Error(
+      'Received HTML instead of JSON from the API. Verify VITE_API_URL points to your backend /api.'
+    )
+  }
+
   return (await response.json()) as T
 }
 
@@ -179,6 +214,18 @@ export const api = {
       request<Student>(`/students/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
     remove: (id: string) => request<void>(`/students/${id}`, { method: 'DELETE' }),
     exportCsvUrl: () => `${API_BASE_URL}/students/export/csv`,
+    exportCsv: async (): Promise<void> => {
+      const response = await fetchApi('/students/export/csv')
+      const blob = await response.blob()
+      const blobUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = blobUrl
+      link.download = 'students.csv'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(blobUrl)
+    },
   },
 
   trainers: {

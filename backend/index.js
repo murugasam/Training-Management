@@ -21,9 +21,11 @@ if (fs.existsSync(envPath)) {
 
 function createApp() {
     const app = express();
+    app.set('trust proxy', 1);
+
     const configuredOrigins = (process.env.FRONTEND_URL || '')
         .split(',')
-        .map(origin => origin.trim())
+        .map(origin => origin.trim().replace(/\/+$/, ''))
         .filter(Boolean);
 
     app.use(cors({

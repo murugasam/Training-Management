@@ -236,14 +236,17 @@ export function StudentsPage({ showToast, setDeleteTarget }: StudentsPageProps) 
           <option value="Completed">Completed</option>
           <option value="Dropped">Dropped</option>
         </select>
-        <a
+        <button
+          type="button"
           className="btn-export"
-          href={api.students.exportCsvUrl()}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => {
+            api.students.exportCsv().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Failed to export CSV', 'error')
+            })
+          }}
         >
           Export CSV
-        </a>
+        </button>
       </div>
 
       {loading ? (

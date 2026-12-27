@@ -135,14 +135,17 @@ async function writeAudit(req, action, resource, resourceId, details = '') {
 
 function setSessionCookie(res, token) {
     const isProd = process.env.NODE_ENV === 'production';
+    const sameSite = isProd ? 'SameSite=None; Secure' : 'SameSite=Lax';
     res.setHeader(
         'Set-Cookie',
-        `tms_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax${isProd ? '; Secure' : ''}`
+        `tms_session=${encodeURIComponent(token)}; HttpOnly; Path=/; ${sameSite}`
     );
 }
 
 function clearSessionCookie(res) {
-    res.setHeader('Set-Cookie', 'tms_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+    const isProd = process.env.NODE_ENV === 'production';
+    const sameSite = isProd ? 'SameSite=None; Secure' : 'SameSite=Lax';
+    res.setHeader('Set-Cookie', `tms_session=; HttpOnly; Path=/; Max-Age=0; ${sameSite}`);
 }
 
 module.exports = {

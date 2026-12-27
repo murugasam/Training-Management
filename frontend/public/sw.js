@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tms-cache-v1'
+const CACHE_NAME = 'tms-cache-v2'
 const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.json']
 
 self.addEventListener('install', (event) => {
@@ -26,8 +26,25 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
 
   const url = new URL(request.url)
-  // Let API requests go through the app's own offline cache/queue logic
+  // Skip cross-origin requests and API requests
+  if (url.origin !== self.location.origin) return
   if (url.pathname.startsWith('/api')) return
+
+  // Use network-first for HTML navigations so deployments update immediately
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const copy = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          }
+          return response
+        })
+        .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+    )
+    return
+  }
 
   event.respondWith(
     caches.match(request).then((cached) => {
