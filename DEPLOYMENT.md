@@ -20,7 +20,7 @@ The repository uses hash routes. [frontend/vercel.json](frontend/vercel.json) al
 
 - Root Directory: `backend`
 - Runtime: Node
-- Build Command: `npm install`
+- Build Command: `npm ci`
 - Start Command: `npm start`
 - Health Check Path: `/api/health`
 
