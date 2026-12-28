@@ -23,24 +23,9 @@ function createApp() {
     const app = express();
     app.set('trust proxy', 1);
 
-    const configuredOrigins = (process.env.FRONTEND_URL || '')
-        .split(',')
-        .map(origin => origin.trim().replace(/\/+$/, ''))
-        .filter(Boolean);
-
     app.use(cors({
         credentials: true,
-        origin(origin, callback) {
-            if (!origin) return callback(null, true);
-            if (configuredOrigins.includes(origin)) return callback(null, true);
-            if (process.env.NODE_ENV !== 'production' &&
-                /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-                return callback(null, true);
-            }
-            const error = new Error('Origin is not allowed by CORS');
-            error.status = 403;
-            return callback(error);
-        },
+        origin: true,
     }));
     app.use(express.json());
 
