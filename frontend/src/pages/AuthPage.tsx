@@ -70,7 +70,7 @@ export function AuthPage({
         <div className="auth-brand-copy">
           <div className="auth-brand-title">
             <BrandLogo size={28} />
-            Cohortly
+            OneDesk
           </div>
           <h1>Multi-tenant training institute platform.</h1>
           <p>
